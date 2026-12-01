@@ -1,0 +1,16 @@
+lane_detector:
+  ros__parameters:
+    roi_top: 0.60
+    roi_bottom: 0.97
+    lookahead_y: 0.78
+    target_x: 0.50
+    row_step: 0.012
+    max_gap: 0.055
+    min_run_width: 0.009
+    min_lane_width: 0.16
+    max_lane_width: 0.92
+    min_observed_pairs: 4
+    yellow_lower: [18, 115, 120]
+    yellow_upper: [42, 255, 255]
+    white_lower: [0, 0, 232]
+    white_upper: [179, 35, 255]
