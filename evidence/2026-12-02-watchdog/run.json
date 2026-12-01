@@ -1,0 +1,45 @@
+{
+  "startup": "blocked",
+  "zero_during_recovery_with_raw_publisher_idle": true,
+  "scenarios": [
+    {
+      "scenario": "masked",
+      "reason": "lane_lost",
+      "raw_mps": 0.12,
+      "odom_speed_before_mps": 0.09224999990522953,
+      "odom_speed_after_mps": 3.098910017484968e-13,
+      "cmd_vel_linear_x": 0.0,
+      "cmd_vel_angular_z": 0.0,
+      "trigger_to_zero_wall_s": 0.019,
+      "trigger_to_rest_wall_s": 1.081,
+      "last_relay_stamp_to_zero_observer_sim_s": 0.06,
+      "gazebo_frames_after_trigger": 6
+    },
+    {
+      "scenario": "off",
+      "reason": "stale_frame",
+      "raw_mps": 0.12,
+      "odom_speed_before_mps": 0.09224999990477505,
+      "odom_speed_after_mps": 1.6459056340067946e-13,
+      "cmd_vel_linear_x": 0.0,
+      "cmd_vel_angular_z": 0.0,
+      "trigger_to_zero_wall_s": 0.053,
+      "trigger_to_rest_wall_s": 0.973,
+      "last_relay_stamp_to_zero_observer_sim_s": 0.355,
+      "gazebo_frames_after_trigger": 9,
+      "image_age_s_at_guard": 0.425
+    }
+  ],
+  "status_transitions": [
+    "waiting_for_frame",
+    "waiting_for_command",
+    "forwarding",
+    "stale_frame",
+    "lane_lost",
+    "waiting_for_command",
+    "forwarding",
+    "stale_frame",
+    "waiting_for_command"
+  ],
+  "result": "passed"
+}
