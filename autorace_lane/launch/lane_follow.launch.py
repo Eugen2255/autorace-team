@@ -12,6 +12,9 @@ def generate_launch_description():
     share = FindPackageShare("autorace_lane")
     return LaunchDescription([
         DeclareLaunchArgument("image_topic", default_value="/color/image"),
+        DeclareLaunchArgument("detector_params", default_value=PathJoinSubstitution([
+            share, "config", "lane_detector.yaml",
+        ])),
         DeclareLaunchArgument("controller_params", default_value=PathJoinSubstitution([
             share, "config", "lane_controller.yaml",
         ])),
@@ -21,7 +24,10 @@ def generate_launch_description():
                 PythonLaunchDescriptionSource(PathJoinSubstitution([
                     share, "launch", "lane_detector.launch.py",
                 ])),
-                launch_arguments={"image_topic": LaunchConfiguration("image_topic")}.items(),
+                launch_arguments={
+                    "image_topic": LaunchConfiguration("image_topic"),
+                    "params_file": LaunchConfiguration("detector_params"),
+                }.items(),
             ),
         ]),
         GroupAction([
