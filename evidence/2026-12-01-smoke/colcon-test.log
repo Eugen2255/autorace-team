@@ -1,0 +1,19 @@
+Starting >>> referee_console
+Starting >>> robot_description
+/usr/lib/python3/dist-packages/setuptools/_distutils/dist.py:289: UserWarning: Unknown distribution option: 'tests_require'
+  warnings.warn(msg)
+Finished <<< robot_description [0.51s]
+--- stderr: referee_console
+
+----------------------------------------------------------------------
+Ran 0 tests in 0.000s
+
+NO TESTS RAN
+---
+Failed   <<< referee_console [0.60s, exited with code 5]
+Starting >>> robot_bringup
+Finished <<< robot_bringup [0.05s]
+
+Summary: 2 packages finished [1.05s]
+  1 package failed: referee_console
+  1 package had stderr output: referee_console

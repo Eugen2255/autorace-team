@@ -1,0 +1,122 @@
+{
+  "simulator_commit": "ddc04d7049fca631177eab6b711205d96c85f9f3",
+  "launch": "autorace_2025.launch.py",
+  "world": "course",
+  "topic": "/color/image",
+  "encoding": "rgb8",
+  "size_px": [
+    848,
+    480
+  ],
+  "pose_reference": "Gazebo world coordinates; requested pose, with physics settling before capture",
+  "frames": [
+    {
+      "file": "straight-01.png",
+      "x_m": 0.6,
+      "y_m": -2.2,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0,
+      "stamp_ns": 1090000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "straight-02.png",
+      "x_m": 0.85,
+      "y_m": -2.23,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0,
+      "stamp_ns": 1985000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "straight-03.png",
+      "x_m": 1.15,
+      "y_m": -2.2,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0,
+      "stamp_ns": 2805000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "entry-01.png",
+      "x_m": 1.6,
+      "y_m": -2.22,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0,
+      "stamp_ns": 3500000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "entry-02.png",
+      "x_m": 1.71,
+      "y_m": -2.17,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.2,
+      "stamp_ns": 25940000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "entry-03.png",
+      "x_m": 1.78,
+      "y_m": -2.22,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.12,
+      "stamp_ns": 4225000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "turn-01.png",
+      "x_m": 1.82,
+      "y_m": -2.12,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.43,
+      "stamp_ns": 21385000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "turn-02.png",
+      "x_m": 1.91,
+      "y_m": -2.12,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.64,
+      "stamp_ns": 22045000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "turn-03.png",
+      "x_m": 1.99,
+      "y_m": -2.08,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.79,
+      "stamp_ns": 22675000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "missing-yellow-01.png",
+      "x_m": 1.92,
+      "y_m": -2.21,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.26,
+      "stamp_ns": 4885000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "missing-yellow-02.png",
+      "x_m": 2.16,
+      "y_m": -2.14,
+      "z_requested_m": 0.079,
+      "yaw_rad": 0.79,
+      "stamp_ns": 6405000000,
+      "frame_id": "robot/depth_frame"
+    },
+    {
+      "file": "missing-both-01.png",
+      "x_m": 1.2,
+      "y_m": -2.35,
+      "z_requested_m": 0.079,
+      "yaw_rad": -1.3,
+      "stamp_ns": 8650000000,
+      "frame_id": "robot/depth_frame"
+    }
+  ]
+}

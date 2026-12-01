@@ -1,0 +1,77 @@
+{
+  "camera": {
+    "topic": "/color/image",
+    "shape": [
+      848,
+      480
+    ],
+    "encoding": "rgb8",
+    "frames_in_rate_sample": 30,
+    "wall_hz": 5.83,
+    "stamp_hz": 17.26,
+    "image_rgb_extrema": [
+      [
+        1,
+        255
+      ],
+      [
+        1,
+        255
+      ],
+      [
+        0,
+        255
+      ]
+    ],
+    "camera_info_shape": [
+      848,
+      480
+    ],
+    "publishers": [
+      {
+        "name": "ros_gz_bridge",
+        "type": "sensor_msgs/msg/Image",
+        "reliability": "RELIABLE",
+        "durability": "VOLATILE",
+        "depth": 10
+      }
+    ]
+  },
+  "scan": {
+    "rays": 360,
+    "finite_in_range": 48
+  },
+  "command_subscribers": [
+    {
+      "name": "ros_gz_bridge",
+      "type": "geometry_msgs/msg/Twist",
+      "reliability": "RELIABLE"
+    }
+  ],
+  "drive": {
+    "command_mps": 0.12,
+    "command_duration_sim_s": 1.4,
+    "clock_start_s": 38.485,
+    "clock_end_s": 41.045,
+    "odom_start_xy_m": [
+      1.9038921597181413e-16,
+      -6.707574369151447e-31
+    ],
+    "odom_end_command_xy_m": [
+      0.14429999997424786,
+      1.127396807817708e-12
+    ],
+    "odom_forward_displacement_m": 0.14429999997424767,
+    "odom_speed_before_zero_mps": 0.12000000000667725,
+    "odom_speed_after_zero_mps": 0.0,
+    "drift_last_0_4_sim_s_m": 0.0
+  },
+  "status": "passed",
+  "messages_received": {
+    "clock": 1298,
+    "odom": 324,
+    "info": 196,
+    "scan": 65,
+    "image": 86
+  }
+}
