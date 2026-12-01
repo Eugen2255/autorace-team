@@ -9,8 +9,16 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", [f"resource/{package_name}"]),
         (f"share/{package_name}", ["package.xml"]),
-        (f"share/{package_name}/config", ["config/lane_detector.yaml", "config/lane_guard.yaml"]),
-        (f"share/{package_name}/launch", ["launch/lane_detector.launch.py", "launch/lane_guard.launch.py"]),
+        (f"share/{package_name}/config", [
+            "config/lane_detector.yaml",
+            "config/lane_guard.yaml",
+            "config/lane_controller.yaml",
+        ]),
+        (f"share/{package_name}/launch", [
+            "launch/lane_detector.launch.py",
+            "launch/lane_guard.launch.py",
+            "launch/lane_follow.launch.py",
+        ]),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -22,6 +30,7 @@ setup(
         "console_scripts": [
             "lane_detector = autorace_lane.node:main",
             "lane_guard = autorace_lane.guard:main",
+            "lane_controller = autorace_lane.controller:main",
             "inspect_frames = autorace_lane.inspect_frames:main",
         ],
     },
