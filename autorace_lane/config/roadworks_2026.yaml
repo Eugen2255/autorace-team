@@ -1,0 +1,14 @@
+roadworks:
+  ros__parameters:
+    use_sim_time: true
+    enabled: false
+    speed_mps: 0.075
+    max_angular_rps: 0.80
+    lateral_offset_m: 0.085
+    first_block_m: 0.420
+    block_spacing_m: 0.490
+    first_shift_end_m: 0.385
+    shift_after_block_m: 0.084
+    shift_length_m: 0.368
+    exit_shift_start_m: 1.504
+    finish_m: 1.840

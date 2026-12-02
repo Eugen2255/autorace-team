@@ -1,0 +1,31 @@
+{
+  "outcome": "stopped",
+  "first_motion_command_after_green_s": 0.123,
+  "pre_green_command_count": 113,
+  "pre_green_max_command_abs": 0.0,
+  "pre_green_movement_m": 0.0,
+  "peak_odom_speed_mps": 0.24,
+  "time_green_to_stop_s": 12.342,
+  "hold_duration_s": 1.979,
+  "hold_peak_abs_speed_mps": 0.0,
+  "hold_poses": 45,
+  "course_poses": 567,
+  "course_touch_count": 0,
+  "min_lane_clearance_m": 0.2,
+  "min_stop_margin_m": 0.024,
+  "last_pose_xy_yaw": [
+    1.369413,
+    -1.733136,
+    0.049003
+  ],
+  "braking_zone_bounds": [
+    [
+      1.12,
+      -2.065
+    ],
+    [
+      1.48,
+      -1.415
+    ]
+  ]
+}

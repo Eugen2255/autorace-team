@@ -1,0 +1,77 @@
+{
+  "startup_zero": true,
+  "use_sim_time": true,
+  "camera": {
+    "topic": "/camera/image_raw",
+    "encoding": "rgb8",
+    "shape": [
+      640,
+      480
+    ],
+    "frame_id": "camera_optical_frame",
+    "stamp_ns": 34320000000,
+    "center_uv_normalized": [
+      0.4945226917057903,
+      0.55741127348643
+    ]
+  },
+  "scan": {
+    "topic": "/scan",
+    "frame_id": "laser_frame",
+    "rays": 720,
+    "valid_ranges": 26
+  },
+  "cmd_vel": {
+    "publishers": [
+      {
+        "node": "lane_guard",
+        "type": "geometry_msgs/msg/TwistStamped",
+        "reliability": "RELIABLE"
+      }
+    ],
+    "subscriptions": [
+      {
+        "node": "cmd_vel_adapter",
+        "type": "geometry_msgs/msg/TwistStamped",
+        "reliability": "RELIABLE"
+      },
+      {
+        "node": "pr13_launch_check",
+        "type": "geometry_msgs/msg/TwistStamped",
+        "reliability": "BEST_EFFORT"
+      }
+    ],
+    "frame_id": "base_link",
+    "active_samples": 66,
+    "relative_stamp_skew_median_s": 0.001,
+    "example_active": {
+      "stamp_ns": 36226000000,
+      "linear_x": 0.1,
+      "angular_z": 0.0015649452269170805
+    },
+    "example_stop": {
+      "stamp_ns": 36461000000,
+      "linear_x": 0.0,
+      "angular_z": 0.0
+    }
+  },
+  "raw_publishers": [
+    {
+      "node": "lane_controller",
+      "type": "geometry_msgs/msg/Twist",
+      "reliability": "RELIABLE"
+    }
+  ],
+  "sim_publishers": [
+    {
+      "node": "cmd_vel_adapter",
+      "type": "geometry_msgs/msg/Twist",
+      "reliability": "RELIABLE"
+    }
+  ],
+  "odometry": {
+    "displacement_m": 0.1703495523004069,
+    "speed_before_stop_mps": 0.10000000000000427,
+    "speed_after_stop_mps": 1.962319196024964e-12
+  }
+}

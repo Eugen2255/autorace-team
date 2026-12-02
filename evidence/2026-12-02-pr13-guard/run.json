@@ -1,0 +1,42 @@
+{
+  "result": "passed",
+  "camera": {
+    "reason": "stale_frame",
+    "status_t_ns": 96698000000,
+    "zero_cmd_stamp_ns": 96698000000,
+    "zero_cmd_frame_id": "base_link",
+    "zero_cmd_twist": {
+      "linear_x": 0.0,
+      "angular_z": 0.0
+    },
+    "odom_speed_before_mps": 0.09999999999998482,
+    "odom_speed_before_t_ns": 96691000000,
+    "odom_speed_after_mps": 0.0,
+    "odom_speed_after_t_ns": 96929000000,
+    "applied_stamp_delay_s": 0.52,
+    "observed_image_age_s": 0.594,
+    "lane_stamp_ns": 96104000000,
+    "lane_received_t_ns": 96674000000,
+    "front_clear": true
+  },
+  "lidar": {
+    "reason": "obstacle",
+    "status_t_ns": 99235000000,
+    "zero_cmd_stamp_ns": 99234000000,
+    "zero_cmd_frame_id": "base_link",
+    "zero_cmd_twist": {
+      "linear_x": 0.0,
+      "angular_z": 0.0
+    },
+    "odom_speed_before_mps": 0.10000000000000564,
+    "odom_speed_before_t_ns": 99206000000,
+    "odom_speed_after_mps": 5.000000393162729e-05,
+    "odom_speed_after_t_ns": 99445000000,
+    "front_range_m": 0.2295365333557129,
+    "scan_stamp_ns": 99200000000,
+    "scan_received_t_ns": 99229000000,
+    "overlapping_candidate_t_ns": 99246000000,
+    "overlapping_candidate_linear_mps": 0.1,
+    "next_invalid_center_t_ns": 99306000000
+  }
+}

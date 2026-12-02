@@ -1,0 +1,66 @@
+[
+  {
+    "layout": "left",
+    "outcome": "finished",
+    "detected_first_side": "left",
+    "duration_s": 26.64,
+    "measured_poses": 684,
+    "lane_clearance_m": 0.04,
+    "lane_touch_samples": 0,
+    "blocks": [
+      {
+        "block": 1,
+        "side_used": "right",
+        "clearance_m": 0.0655,
+        "touch_samples": 0
+      },
+      {
+        "block": 2,
+        "side_used": "left",
+        "clearance_m": 0.0494,
+        "touch_samples": 0
+      },
+      {
+        "block": 3,
+        "side_used": "right",
+        "clearance_m": 0.0792,
+        "touch_samples": 0
+      }
+    ],
+    "exit_x_m": -1.5918,
+    "exit_y_m": 1.7331,
+    "peak_abs_command_after_stop": 0.0
+  },
+  {
+    "layout": "right",
+    "outcome": "finished",
+    "detected_first_side": "right",
+    "duration_s": 26.6,
+    "measured_poses": 683,
+    "lane_clearance_m": 0.04,
+    "lane_touch_samples": 0,
+    "blocks": [
+      {
+        "block": 1,
+        "side_used": "left",
+        "clearance_m": 0.0644,
+        "touch_samples": 0
+      },
+      {
+        "block": 2,
+        "side_used": "right",
+        "clearance_m": 0.05,
+        "touch_samples": 0
+      },
+      {
+        "block": 3,
+        "side_used": "left",
+        "clearance_m": 0.0764,
+        "touch_samples": 0
+      }
+    ],
+    "exit_x_m": -1.5896,
+    "exit_y_m": 1.7129,
+    "peak_abs_command_after_stop": 0.0
+  }
+]

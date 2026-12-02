@@ -1,0 +1,101 @@
+[
+  {
+    "label": "baseline",
+    "outcome": "lane_lost",
+    "poses": 297,
+    "sample_step_max_s": 0.04,
+    "sample_travel_max_m": 0.004,
+    "duration_s": 11.12,
+    "min_clearance_m": 0.044,
+    "worst_pose": [
+      8.92,
+      2.240743,
+      -0.037801
+    ],
+    "outside_samples": 0,
+    "bump_1": {
+      "passed": true,
+      "max_z_m": 0.0125,
+      "max_abs_pitch_deg": 4.24
+    },
+    "straight_x_span_m": 0.1427
+  },
+  {
+    "label": "final010",
+    "outcome": "exit_reached",
+    "poses": 1109,
+    "sample_step_max_s": 0.04,
+    "sample_travel_max_m": 0.004,
+    "duration_s": 43.6,
+    "min_clearance_m": 0.051,
+    "worst_pose": [
+      29.76,
+      1.386486,
+      1.630129
+    ],
+    "outside_samples": 0,
+    "bump_1": {
+      "passed": true,
+      "max_z_m": 0.0126,
+      "max_abs_pitch_deg": 4.26
+    },
+    "bump_2": {
+      "passed": true,
+      "max_z_m": 0.0126,
+      "max_abs_pitch_deg": 4.26
+    },
+    "straight_x_span_m": 0.0048
+  },
+  {
+    "label": "final016",
+    "outcome": "exit_reached",
+    "poses": 727,
+    "sample_step_max_s": 0.04,
+    "sample_travel_max_m": 0.0064,
+    "duration_s": 28.32,
+    "min_clearance_m": 0.049,
+    "worst_pose": [
+      27.0,
+      0.295311,
+      1.61831
+    ],
+    "outside_samples": 0,
+    "bump_1": {
+      "passed": true,
+      "max_z_m": 0.0126,
+      "max_abs_pitch_deg": 4.26
+    },
+    "bump_2": {
+      "passed": true,
+      "max_z_m": 0.0126,
+      "max_abs_pitch_deg": 4.25
+    },
+    "straight_x_span_m": 0.0051
+  },
+  {
+    "label": "final024",
+    "outcome": "lane_lost",
+    "poses": 347,
+    "sample_step_max_s": 0.04,
+    "sample_travel_max_m": 0.0096,
+    "duration_s": 13.12,
+    "min_clearance_m": 0.131,
+    "worst_pose": [
+      10.92,
+      1.899574,
+      1.609048
+    ],
+    "outside_samples": 0,
+    "bump_1": {
+      "passed": true,
+      "max_z_m": 0.0126,
+      "max_abs_pitch_deg": 4.26
+    },
+    "bump_2": {
+      "passed": true,
+      "max_z_m": 0.0124,
+      "max_abs_pitch_deg": 4.21
+    },
+    "straight_x_span_m": 0.0055
+  }
+]

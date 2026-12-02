@@ -1,0 +1,128 @@
+"""Calibrated slalom and lidar clearance checks for the AutoRace 2026 roadworks."""
+
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class RoadworksConfig:
+    speed_mps: float = .075
+    max_angular_rps: float = .80
+    lateral_offset_m: float = .085
+    first_block_m: float = .420
+    block_spacing_m: float = .490
+    first_shift_end_m: float = .385
+    shift_after_block_m: float = .084
+    shift_length_m: float = .368
+    exit_shift_start_m: float = 1.504
+    finish_m: float = 1.840
+
+    def __post_init__(self):
+        if not all(math.isfinite(value) and value > 0 for value in vars(self).values()):
+            raise ValueError("Roadworks parameters must be positive and finite")
+        last_shift_end = (
+            self.first_block_m + self.block_spacing_m + self.shift_after_block_m
+            + self.shift_length_m
+        )
+        if not (self.first_shift_end_m < self.first_block_m
+                and self.shift_after_block_m + self.shift_length_m < self.block_spacing_m
+                and last_shift_end < self.exit_shift_start_m < self.finish_m):
+            raise ValueError("Roadworks shifts must be ordered along the section")
+
+
+def quintic_shift(progress, start, end):
+    """Return normalized shift, first derivative and second derivative."""
+    if progress <= start:
+        return (0.0, 0.0, 0.0)
+    if progress >= end:
+        return (1.0, 0.0, 0.0)
+    length = end - start
+    u = (progress - start) / length
+    return (
+        u**3 * (10 - 15 * u + 6 * u*u),
+        30 * u*u * (1 - u)**2 / length,
+        60 * u * (1 - u) * (1 - 2*u) / length**2,
+    )
+
+
+def path_at(progress, obstacle_side, config):
+    """Return lateral offset, tangent and curvature in the section frame."""
+    first_switch = config.first_block_m + config.shift_after_block_m
+    next_switch = first_switch + config.block_spacing_m
+    end = config.shift_length_m
+    shifts = (
+        (1, 0.0, config.first_shift_end_m),
+        (-2, first_switch, first_switch + end),
+        (2, next_switch, next_switch + end),
+        (-1, config.exit_shift_start_m, config.finish_m),
+    )
+    lateral = slope = second = 0.0
+    for weight, start, finish in shifts:
+        gain = -obstacle_side * config.lateral_offset_m * weight
+        value, derivative, acceleration = quintic_shift(progress, start, finish)
+        lateral += gain * value
+        slope += gain * derivative
+        second += gain * acceleration
+    return lateral, math.atan(slope), second / (1 + slope*slope)**1.5
+
+
+def steering(progress, lateral, yaw, obstacle_side, config):
+    target, heading, curvature = path_at(progress, obstacle_side, config)
+    heading_error = math.remainder(heading - yaw, math.tau)
+    angular = config.speed_mps * curvature + 2.4 * heading_error + 5.0 * (target - lateral)
+    return float(np.clip(angular, -config.max_angular_rps, config.max_angular_rps))
+
+
+def to_local(points, x, y, yaw):
+    """Express XY points in a frame with the stated pose."""
+    cosine, sine = math.cos(yaw), math.sin(yaw)
+    return (points - (x, y)) @ np.array([[cosine, -sine], [sine, cosine]])
+
+
+def laser_points(scan, x, y, yaw):
+    """Transform valid laser returns into base coordinates."""
+    if not (
+        math.isfinite(scan.angle_min) and math.isfinite(scan.angle_increment)
+        and scan.angle_increment != 0 and 0 < scan.range_min < scan.range_max
+    ):
+        return None
+    ranges = np.asarray(scan.ranges)
+    hits = (ranges >= scan.range_min) & (ranges <= scan.range_max)
+    if not len(ranges) or np.isneginf(ranges).any() or (hits | np.isposinf(ranges)).mean() < .75:
+        return None
+    angles = scan.angle_min + scan.angle_increment * np.flatnonzero(hits) + yaw
+    return np.column_stack((x + ranges[hits] * np.cos(angles), y + ranges[hits] * np.sin(angles)))
+
+
+def first_block_side(points, config):
+    """Read the obstacle side from lidar returns at the first block position."""
+    progress, lateral = points.T
+    near_first = abs(progress - config.first_block_m) <= .10
+    if np.count_nonzero(near_first & (abs(lateral) < .055)) >= 3:
+        return None
+    window = near_first & (abs(lateral) >= .07) & (abs(lateral) <= .32)
+    left = np.count_nonzero(window & (lateral > 0))
+    right = np.count_nonzero(window & (lateral < 0))
+    if left >= 6 and right <= left / 4:
+        return 1
+    if right >= 6 and left <= right / 4:
+        return -1
+    return None
+
+
+def obstacle_in_sweep(points, linear, angular):
+    """Test the padded footprint along the next 0.65 s of the requested arc."""
+    # Base origin is at the wheel axle. The rear overhang is longer than the nose.
+    for dt in (0.0, .16, .32, .48, .65):
+        yaw = angular * dt
+        if abs(angular) < 1e-6:
+            x, y = linear * dt, 0.0
+        else:
+            radius = linear / angular
+            x, y = radius * math.sin(yaw), radius * (1 - math.cos(yaw))
+        p, q = to_local(points, x, y, yaw).T
+        if np.any((p >= -.235) & (p <= .095) & (abs(q) <= .130)):
+            return True
+    return False

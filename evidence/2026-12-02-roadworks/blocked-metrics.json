@@ -1,0 +1,10 @@
+{
+  "first_obstacle_status_s": 7.179,
+  "max_abs_command_after_obstacle": 0.0,
+  "stopped_pose": [
+    -0.2414,
+    1.8141,
+    -3.1408
+  ],
+  "longitudinal_gap_to_block_m": 0.076
+}

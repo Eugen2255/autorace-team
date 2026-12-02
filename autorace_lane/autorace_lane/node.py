@@ -1,5 +1,6 @@
 """ROS 2 image subscriber and stamped lane detection outputs."""
 
+from collections import deque
 from dataclasses import fields
 import math
 
@@ -11,7 +12,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, Imu
 
 from .detector import DetectorConfig, detect, overlay
 
@@ -43,6 +44,24 @@ class LaneDetector(Node):
             Image, image_topic, self.on_image, qos_profile_sensor_data
         )
 
+        self.pitch_samples = deque(maxlen=100)
+        self.last_pair = None
+        imu_topic = self.declare_parameter("imu_topic", "", descriptor=read_only).value
+        if self.config.projected_tape_tracking and imu_topic:
+            self.imu_sub = self.create_subscription(
+                Imu, imu_topic, self.on_imu, qos_profile_sensor_data
+            )
+
+    def on_imu(self, msg):
+        q = msg.orientation
+        sine = 2 * (q.w * q.y - q.z * q.x)
+        if msg.orientation_covariance[0] < 0 or not math.isfinite(sine):
+            return
+        stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        if self.pitch_samples and stamp < self.pitch_samples[-1][0]:
+            self.pitch_samples.clear()
+        self.pitch_samples.append((stamp, math.asin(max(-1.0, min(1.0, sine)))))
+
     def on_image(self, msg: Image):
         center = PointStamped()
         center.header = msg.header
@@ -50,7 +69,24 @@ class LaneDetector(Node):
         center.point.y = math.nan
         try:
             bgr = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
-            detection = detect(bgr, self.config)
+            stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+            recent_width = None
+            if self.last_pair is not None:
+                age = (stamp - self.last_pair[0]) / 1e9
+                if age < 0:
+                    self.last_pair = None
+                elif age <= self.config.single_tape_timeout_s:
+                    recent_width = self.last_pair[1]
+            pitch = 0.0
+            if self.pitch_samples:
+                imu_stamp, measured_pitch = min(
+                    self.pitch_samples, key=lambda item: abs(item[0] - stamp)
+                )
+                if abs(imu_stamp - stamp) <= 150_000_000:
+                    pitch = measured_pitch
+            detection = detect(bgr, self.config, pitch, recent_width)
+            if detection.half_width_m is not None:
+                self.last_pair = (stamp, detection.half_width_m)
         except (CvBridgeError, cv2.error, ValueError, TypeError) as err:
             self.center_pub.publish(center)
             self.get_logger().warning(f"Invalid camera frame: {err}", throttle_duration_sec=2.0)

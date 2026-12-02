@@ -1,0 +1,12 @@
+lane_guard:
+  ros__parameters:
+    use_sim_time: true
+    stamped_output: true
+    max_frame_age_s: 0.4
+    max_frame_silence_s: 1.0
+    max_command_age_s: 0.3
+    scan_enabled: true
+    stop_distance_m: 0.35
+    forward_half_angle_deg: 25.0
+    max_scan_age_s: 0.5
+    max_scan_silence_s: 1.0
