@@ -1,0 +1,15 @@
+lane_controller:
+  ros__parameters:
+    aim_forward_m: 0.16
+    camera_forward_m: 0.05
+    camera_height_m: 0.134
+    camera_horizontal_fov_rad: 1.51843645
+    camera_pitch_rad: 0.2085
+    enabled: false
+    extra_turn_offset_m: 0.012
+    kp: 0.8
+    max_angular_rps: 0.65
+    max_pair_gap_s: 7.0
+    outer_offset_m: 0.116
+    speed_mps: 0.075
+    use_sim_time: true
