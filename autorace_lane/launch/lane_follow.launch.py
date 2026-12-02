@@ -1,4 +1,4 @@
-"""Start perception, P control, and the stop gate with an existing simulator."""
+"""Start perception, PID control, and the stop gate with an existing simulator."""
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription

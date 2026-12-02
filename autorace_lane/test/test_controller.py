@@ -2,24 +2,72 @@ import math
 
 import pytest
 
-from autorace_lane.controller import PControl
+from autorace_lane.controller import LanePID, PIDConfig
 
 
 @pytest.mark.parametrize(
-    "center_x, enabled, expected_linear, expected_angular",
+    "center_x, expected_linear, expected_angular",
     [
-        (0.35, True, 0.10, 0.30),
-        (0.65, True, 0.10, -0.30),
-        (0.5, True, 0.10, 0.0),
-        (0.0, True, 0.10, 0.65),
-        (1.0, True, 0.10, -0.65),
-        (0.35, False, 0.0, 0.0),
-        (None, True, 0.0, 0.0),
-        (math.nan, True, 0.0, 0.0),
-        (1.01, True, 0.0, 0.0),
+        (0.35, 0.10, 0.30),
+        (0.65, 0.10, -0.30),
+        (0.5, 0.10, 0.0),
+        (0.0, 0.10, 0.65),
+        (1.0, 0.10, -0.65),
+        (None, 0.0, 0.0),
+        (math.nan, 0.0, 0.0),
+        (1.01, 0.0, 0.0),
     ],
 )
-def test_p_command(center_x, enabled, expected_linear, expected_angular):
-    assert PControl().velocities(center_x, enabled) == pytest.approx(
+def test_p_command(center_x, expected_linear, expected_angular):
+    assert LanePID(PIDConfig()).velocities(center_x, 1_000_000_000) == pytest.approx(
         (expected_linear, expected_angular)
     )
+
+
+def test_derivative_uses_elapsed_frame_time():
+    controller = LanePID(PIDConfig(kd=0.2))
+    assert controller.velocities(0.65, 1_000_000_000)[1] == pytest.approx(-0.30)
+    assert controller.velocities(0.60, 1_100_000_000)[1] == pytest.approx(0.0)
+    assert controller.velocities(0.55, 1_300_000_000)[1] == pytest.approx(0.0)
+    assert controller.velocities(0.50, 1_550_000_000)[1] == pytest.approx(0.08)
+
+
+def test_integral_updates_once_per_frame():
+    controller = LanePID(PIDConfig(ki=0.5))
+    assert controller.velocities(0.40, 1_000_000_000)[1] == pytest.approx(0.20)
+    assert controller.velocities(0.40, 1_100_000_000)[1] == pytest.approx(0.21)
+    assert controller.velocities(0.30, 1_100_000_000)[1] == pytest.approx(0.21)
+    assert controller.velocities(0.40, 1_400_000_000)[1] == pytest.approx(0.24)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_integral_blocks_saturation_and_can_unwind(sign):
+    controller = LanePID(PIDConfig(ki=1.0, kd=0.4))
+    saturated_x = (1.0 - sign * 0.9) / 2.0
+    returned_x = (1.0 - sign * 0.2) / 2.0
+    for i in range(4):
+        assert controller.velocities(saturated_x, 1_000_000_000 + i * 100_000_000)[1] == (
+            sign * 0.65
+        )
+    assert controller.integral == 0.0
+    # The derivative saturates in the opposite direction to the I increment.
+    assert controller.velocities(returned_x, 1_400_000_000)[1] == -sign * 0.65
+    assert controller.integral == pytest.approx(sign * 0.02)
+
+
+@pytest.mark.parametrize("bad_stamp", [800_000_000, 2_000_000_000])
+def test_time_jump_discards_state(bad_stamp):
+    controller = LanePID(PIDConfig(ki=0.5, kd=0.2))
+    controller.velocities(0.4, 1_000_000_000)
+    controller.velocities(0.4, 1_100_000_000)
+    assert controller.integral > 0
+    assert controller.velocities(0.3, bad_stamp)[1] == pytest.approx(0.4)
+    assert controller.integral == 0.0
+
+
+def test_lane_loss_discards_state():
+    controller = LanePID(PIDConfig(ki=0.5, kd=0.2))
+    controller.velocities(0.4, 1_000_000_000)
+    controller.velocities(0.4, 1_100_000_000)
+    assert controller.velocities(None, 1_200_000_000) == (0.0, 0.0)
+    assert controller.velocities(0.3, 1_300_000_000)[1] == pytest.approx(0.4)
