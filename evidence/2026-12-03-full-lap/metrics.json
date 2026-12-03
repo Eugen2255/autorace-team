@@ -1,0 +1,56 @@
+[
+  {
+    "first": "left",
+    "occupied": "left",
+    "selected": "right",
+    "samples": 6180,
+    "sim_time_s": 245.858,
+    "peak_speed_mps": 0.24,
+    "brake_zone_clearance_m": 0.0296,
+    "bump_max_z_m": [
+      0.0126,
+      0.0126
+    ],
+    "parking_clearance_m": 0.1449,
+    "gate_stop_line_gap_m": 0.0543,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1086,
+    "min_lane_clearance_m": 0.044,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.056,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.0096,
+    "worst_clearance_pose": [
+      94.52,
+      -0.86814,
+      1.64939
+    ]
+  },
+  {
+    "first": "right",
+    "occupied": "right",
+    "selected": "left",
+    "samples": 6181,
+    "sim_time_s": 245.905,
+    "peak_speed_mps": 0.24,
+    "brake_zone_clearance_m": 0.0289,
+    "bump_max_z_m": [
+      0.0126,
+      0.0126
+    ],
+    "parking_clearance_m": 0.1451,
+    "gate_stop_line_gap_m": 0.0543,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1077,
+    "min_lane_clearance_m": 0.044,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.056,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.0096,
+    "worst_clearance_pose": [
+      87.44,
+      -0.37166,
+      1.6461
+    ]
+  }
+]

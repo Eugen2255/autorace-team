@@ -1,0 +1,34 @@
+{
+  "domain": "96",
+  "sensors": {
+    "/camera/image_raw": {
+      "pass": false,
+      "messages": 0,
+      "rate_hz": 0.0,
+      "invalid": 0,
+      "out_of_order": 0
+    },
+    "/scan": {
+      "pass": false,
+      "messages": 0,
+      "rate_hz": 0.0,
+      "invalid": 0,
+      "out_of_order": 0
+    },
+    "/odom": {
+      "pass": false,
+      "messages": 0,
+      "rate_hz": 0.0,
+      "invalid": 0,
+      "out_of_order": 0
+    },
+    "/imu": {
+      "pass": false,
+      "messages": 0,
+      "rate_hz": 0.0,
+      "invalid": 0,
+      "out_of_order": 0
+    }
+  },
+  "command_publishers": []
+}
