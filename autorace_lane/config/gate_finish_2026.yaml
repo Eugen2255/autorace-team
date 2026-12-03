@@ -1,0 +1,12 @@
+gate_finish:
+  ros__parameters:
+    use_sim_time: true
+    enabled: false
+    approach_limit_m: 0.495
+    stop_standoff_m: 0.135
+    approach_speed_mps: 0.092
+    finish_speed_mps: 0.105
+    arc_start_m: 1.72
+    arc_radius_m: 0.4175
+    finish_x_m: 1.05
+    max_angular_rps: 0.75

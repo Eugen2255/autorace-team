@@ -1,0 +1,44 @@
+[
+  {
+    "occupied": "left",
+    "selected": "right",
+    "samples": 1238,
+    "hold_samples": 50,
+    "parked_clearance_m": 0.1433,
+    "parked_heading_error_deg": 0.02,
+    "max_abs_parked_linear_mps": 0.0,
+    "max_abs_parked_angular_rps": 0.0,
+    "observed_hold_s": 1.96,
+    "min_station_clearance_m": 0.0617,
+    "min_marker_clearance_m": 0.364,
+    "station_touch_samples": 0,
+    "marker_touch_samples": 0,
+    "exit_pose": [
+      -0.24609,
+      0.03526,
+      -0.00342
+    ],
+    "max_abs_exit_command": 0.0
+  },
+  {
+    "occupied": "right",
+    "selected": "left",
+    "samples": 1185,
+    "hold_samples": 50,
+    "parked_clearance_m": 0.1462,
+    "parked_heading_error_deg": 0.02,
+    "max_abs_parked_linear_mps": 0.0,
+    "max_abs_parked_angular_rps": 0.0,
+    "observed_hold_s": 1.96,
+    "min_station_clearance_m": 0.0617,
+    "min_marker_clearance_m": 0.366,
+    "station_touch_samples": 0,
+    "marker_touch_samples": 0,
+    "exit_pose": [
+      -0.24578,
+      0.03434,
+      -0.00027
+    ],
+    "max_abs_exit_command": 0.0
+  }
+]

@@ -1,0 +1,14 @@
+parking:
+  ros__parameters:
+    use_sim_time: true
+    enabled: false
+    near_cell_x_m: 0.50
+    far_cell_x_m: 1.04
+    marker_y_m: 0.815
+    parked_y_m: 0.855
+    finish_x_m: 1.48
+    look_yaw_rad: 0.65
+    travel_mps: 0.115
+    parking_mps: 0.09
+    max_angular_rps: 0.60
+    hold_s: 2.3

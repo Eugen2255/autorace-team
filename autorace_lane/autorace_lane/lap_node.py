@@ -1,0 +1,283 @@
+"""One command publisher for the continuous AutoRace 2026 simulator course."""
+
+from collections import deque
+import math
+
+import cv2
+from cv_bridge import CvBridge, CvBridgeError
+from geometry_msgs.msg import PointStamped, TwistStamped
+import numpy as np
+import rclpy
+from rclpy.clock import Clock, ClockType
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import String
+
+from .controller import LanePID, PIDConfig
+from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
+from .guard import velocity_message
+from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
+from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied
+from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
+from .section_sensors import SectionSensors, stamp_ns
+from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
+from .watchdog import LaneSample, lane_stop_reason
+
+
+def section_pose(pose, origin):
+    x, y = to_local(np.asarray(pose[:2]), *origin)
+    return x, y, math.remainder(pose[2] - origin[2], math.tau)
+
+
+class LapController(Node):
+    def __init__(self):
+        super().__init__("autorace_lap")
+        self.declare_parameter("enabled", False)
+        self.steady = Clock(clock_type=ClockType.STEADY_TIME)
+        self.sensors = SectionSensors(self, self.steady, use_imu_heading=True)
+        self.bridge = CvBridge()
+        self.start = StartBrake(StartBrakeConfig())
+        self.pid = LanePID(PIDConfig())
+        self.roadworks = RoadworksConfig()
+        self.parking = Parking(ParkingConfig())
+        self.gate = GateFinish(GateFinishConfig())
+        self.paths = connections()
+        self.links = {
+            "to_bumps": ("bumps", .10),
+            "to_roadworks": ("roadworks", .063),
+            "to_parking": ("parking", .10),
+            "to_gate": ("gate", .10),
+        }
+        self.phase = "start"
+        self.follower = None
+        self.origin = self.lane_sample = self.lane_center = None
+        self.first_block = self.braked_ns = None
+        self.last_frame = self.last_scan = self.last_time = 0
+        self.block_votes = deque(maxlen=3)
+        self.time_fault = False
+        self.reported = {}
+        self.pub = self.create_publisher(TwistStamped, "/cmd_vel", 1)
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.outputs = {
+            name: self.create_publisher(String, "~/" + name, latched)
+            for name in ("stage", "status", "signal", "first_block", "free_cell", "barrier")
+        }
+        self.create_subscription(PointStamped, "/lane_detector/center", self.on_center, 1)
+        self.create_timer(.05, self.tick, clock=self.steady)
+
+    def status(self, key, value):
+        if self.reported.get(key) == value:
+            return
+        self.reported[key] = value
+        self.outputs[key].publish(String(data=value))
+        if key == "stage":
+            self.get_logger().info(value)
+
+    def on_center(self, msg):
+        stamp = stamp_ns(msg.header.stamp)
+        if self.lane_sample is not None and stamp <= self.lane_sample.stamp_ns:
+            return
+        valid = 0 <= msg.point.x <= 1 and 0 <= msg.point.y <= 1
+        self.lane_center = msg.point.x if valid else None
+        self.lane_sample = LaneSample(stamp, self.steady.now().nanoseconds, valid)
+
+    def global_pose(self, pose):
+        x, y, yaw = pose.relative_to(self.origin)
+        return x + START[0], y + START[1], yaw
+
+    def survey_points(self, anchor):
+        origin = self.origin
+        points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw) + START[:2]
+        return to_local(points, *anchor)
+
+    def enter(self, phase):
+        self.phase = phase
+        if phase in self.paths:
+            self.follower = PathFollower(self.paths[phase], self.links[phase][1])
+        self.last_frame = self.last_scan = 0
+
+    def observation(self):
+        stamp = self.sensors.frame.stamp_ns
+        if stamp == self.last_frame:
+            return None
+        at_frame = self.sensors.nearest_pose(stamp)
+        if at_frame is None:
+            return None
+        self.last_frame = stamp
+        try:
+            image = self.bridge.imgmsg_to_cv2(self.sensors.camera, desired_encoding="bgr8")
+        except (CvBridgeError, cv2.error, ValueError, TypeError):
+            return None
+        return image, self.global_pose(at_frame), stamp
+
+    def start_command(self, pose, now, dt):
+        x, y, yaw = pose
+        sample = self.observation()
+        if sample is not None:
+            image, frame_pose, stamp = sample
+            if self.start.state == "waiting_green":
+                color = signal_color(image)
+                self.start.observe_signal(color, stamp)
+                self.status("signal", color)
+            elif self.start.state == "accelerating":
+                distance = braking_entry_distance(image, self.start.config)
+                self.start.observe_zone(frame_pose[0] - START[0], distance)
+        self.start.start_if_green()
+        velocity = self.start.command_speed(x - START[0], dt, True)
+        if self.start.state == "stopped":
+            if self.braked_ns is None:
+                self.braked_ns = now
+            elif now - self.braked_ns >= 1_300_000_000:
+                self.enter("to_bumps")
+        if not velocity:
+            return 0., 0., self.start.state
+        angular = np.clip(-2.5*yaw - 5.0*(y - START[1]), -.6, .6)
+        return velocity, float(angular), "forwarding"
+
+    def bumps_command(self, pose, now, wall):
+        x, y, yaw = pose
+        if x <= .435 and y > 1.55 and abs(abs(yaw)-math.pi) <= .58:
+            self.enter("to_roadworks")
+            return 0., 0., "transition"
+        reason = lane_stop_reason(self.lane_sample, now, wall, 400_000_000, 700_000_000)
+        if reason:
+            self.pid.reset()
+            return 0., 0., reason
+        linear, angular = self.pid.velocities(self.lane_center, self.lane_sample.stamp_ns)
+        return linear, angular, "forwarding"
+
+    def roadworks_command(self, pose):
+        scan = self.sensors.scan
+        if self.first_block is None:
+            if scan.stamp != self.last_scan:
+                self.last_scan = scan.stamp
+                side = first_block_side(self.survey_points(ROADWORKS), self.roadworks)
+                if side is None:
+                    self.block_votes.clear()
+                else:
+                    self.block_votes.append(side)
+                    if len(self.block_votes) == 3 and len(set(self.block_votes)) == 1:
+                        self.first_block = side
+                        self.status("first_block", "left" if side == 1 else "right")
+            return 0., 0., "waiting_first_block"
+        x, y, yaw = section_pose(pose, ROADWORKS)
+        if x >= self.roadworks.finish_m:
+            self.enter("to_parking")
+            return 0., 0., "transition"
+        if not (-.06 <= x and abs(y) <= .25 and abs(yaw) <= 1.0):
+            return 0., 0., "off_route"
+        return (self.roadworks.speed_mps,
+                steering(x, y, yaw, self.first_block, self.roadworks), "forwarding")
+
+    def parking_command(self, pose, now):
+        if self.parking.stage == "selecting":
+            scan = self.sensors.scan
+            if scan.stamp != self.last_scan and abs(scan.stamp - self.sensors.frame.stamp_ns) <= 240_000_000:
+                sample = self.observation()
+                if sample is not None:
+                    image, frame_pose, _ = sample
+                    self.last_scan = scan.stamp
+                    visual = camera_occupied(image, section_pose(frame_pose, PARKING), self.parking.config)
+                    lidar = lidar_occupied(self.survey_points(PARKING), self.parking.config)
+                    self.parking.observe(visual, lidar)
+                    if self.parking.free_cell is not None:
+                        self.status("free_cell", ("left", "right")[self.parking.free_cell])
+        linear, angular = self.parking.command(section_pose(pose, PARKING), now)
+        if self.parking.stage == "finished":
+            self.enter("to_gate")
+        return linear, angular, "parking"
+
+    def gate_command(self, pose, now):
+        if self.gate.stage in ("approach", "waiting_gate"):
+            sample = self.observation()
+            if sample is not None:
+                image, frame_pose, stamp = sample
+                position = gate_position(image)
+                self.status("barrier", position or "unknown")
+                self.gate.observe(stop_line_distance(image), position, section_pose(frame_pose, GATE)[0], stamp)
+        linear, angular, status = self.gate.command(section_pose(pose, GATE), now)
+        if self.gate.stage == "finished":
+            self.enter("finished")
+        return linear, angular, status
+
+    def command(self, pose, now, wall, dt):
+        if self.phase == "start":
+            return self.start_command(pose, now, dt)
+        if self.phase in self.links:
+            linear, angular, status = self.follower.command(pose)
+            if status == "arrived":
+                self.enter(self.links[self.phase][0])
+                return 0., 0., "transition"
+            return linear, angular, status
+        if self.phase == "bumps":
+            return self.bumps_command(pose, now, wall)
+        if self.phase == "roadworks":
+            return self.roadworks_command(pose)
+        if self.phase == "parking":
+            return self.parking_command(pose, now)
+        if self.phase == "gate":
+            return self.gate_command(pose, now)
+        return 0., 0., "finished"
+
+    def stage(self):
+        detail = {"start": self.start.state, "parking": self.parking.stage, "gate": self.gate.stage}
+        return f"{self.phase}/{detail[self.phase]}" if self.phase in detail else self.phase
+
+    def tick(self):
+        when = self.get_clock().now()
+        now = when.nanoseconds
+        wall = self.steady.now().nanoseconds
+        dt = min(.10, max(0., (now - self.last_time) / 1e9))
+        if now < self.last_time:
+            self.time_fault = self.origin is not None
+            self.sensors.clear()
+            self.lane_sample = None
+        self.last_time = now
+        ready = self.sensors.readiness(now, wall)
+        if self.time_fault:
+            reason = "time_reset"
+        elif not self.get_parameter("enabled").value:
+            reason = "disabled"
+        else:
+            reason = ready
+
+        linear = angular = 0.
+        if reason:
+            self.start.speed = 0.
+            self.start.observe_signal("unknown", now)
+            self.start.observe_zone(0., None)
+            self.parking.observe(None, None)
+            self.gate.open_stamps.clear()
+            self.gate.line_estimates.clear()
+            self.block_votes.clear()
+        else:
+            raw = self.sensors.odometry[-1]
+            if self.origin is None:
+                self.origin = raw
+            try:
+                linear, angular, reason = self.command(self.global_pose(raw), now, wall, dt)
+            except (cv2.error, ValueError, ZeroDivisionError):
+                reason = "invalid_observation"
+            if linear or angular:
+                points = to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
+                if obstacle_in_sweep(points, linear, angular):
+                    linear = angular = 0.
+                    reason = "obstacle_in_sweep"
+        self.pub.publish(velocity_message(linear, angular, when.to_msg()))
+        self.status("stage", self.stage())
+        self.status("status", reason)
+
+
+def main():
+    rclpy.init()
+    node = None
+    try:
+        node = LapController()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if node is not None:
+            node.destroy_node()
+        rclpy.try_shutdown()

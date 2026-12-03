@@ -1,0 +1,21 @@
+{
+  "outcome": "finished",
+  "poses": 1051,
+  "measured_wait_s": 2.16,
+  "movements_while_waiting": 0,
+  "max_abs_held_speed_mps": 0.0,
+  "stop_line_gap_m": 0.0532,
+  "open_seen_s": 9.305,
+  "release_s": 9.649,
+  "resumed_s": 9.694,
+  "exit_max_abs_speed_mps": 0.0,
+  "finish_gap_m": 0.1106,
+  "finish_hold_s": 1.08,
+  "min_lane_clearance_m": 0.06,
+  "lane_touch_samples": 0,
+  "final_pose": [
+    -1.0531,
+    -1.73852,
+    -0.00286
+  ]
+}
