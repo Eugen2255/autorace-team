@@ -5,7 +5,6 @@
   <description>Camera lane detection for the AutoRace team.</description>
   <maintainer email="Eugen2255@users.noreply.github.com">AutoRace team</maintainer>
   <license>UNLICENSED</license>
-  <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>launch</exec_depend>

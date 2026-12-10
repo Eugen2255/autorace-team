@@ -66,12 +66,13 @@ git clone https://github.com/Eugen2255/autorace-team.git
 git clone --branch competition --single-branch https://github.com/virusapex/my_robot.git
 git -C my_robot checkout --detach ddc04d7049fca631177eab6b711205d96c85f9f3
 cd ~/autorace_ws
-rosdep install --from-paths src --ignore-src --rosdistro "$ROS_DISTRO" -y
+rosdep install --from-paths src --ignore-src --rosdistro "$ROS_DISTRO" -y \
+  --skip-keys ament_python
 colcon build --symlink-install
 source ~/autorace_ws/install/setup.bash
 ```
 
-Для клонирования приватного репозитория нужен доступ к нему в GitHub. Если рабочая копия уже есть в пределах `~/autorace_ws/src/`, пропустите соответствующую команду `git clone`. В `my_robot/` лежит симулятор преподавателя, в `autorace-team/` — этот чек-лист, командный код и настройки. Команды сборки выполняются из `~/autorace_ws`.
+Для клонирования приватного репозитория нужен доступ к нему в GitHub. Если рабочая копия уже есть в пределах `~/autorace_ws/src/`, пропустите соответствующую команду `git clone`. В `my_robot/` лежит симулятор преподавателя, в `autorace-team/` — этот чек-лист, командный код и настройки. Команды сборки выполняются из `~/autorace_ws`. Флаг `--skip-keys ament_python` нужен из-за пакета `referee_console` в `my_robot`: он объявляет `ament_python` зависимостью, хотя это тип сборки, а не пакет, и без флага `rosdep` завершается ошибкой, ничего не установив.
 
 **В каждом новом терминале**, включая терминалы для просмотра и записи, подключите базовый ROS и собранный проект. Для локальной отладки в одном контейнере или на одном Linux-хосте можно ограничить обнаружение этим хостом. При работе между компьютерами используйте выделенный команде `ROS_DOMAIN_ID` и настройки сети стенда.
 
