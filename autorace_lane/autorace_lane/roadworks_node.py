@@ -22,7 +22,7 @@ from .guard import velocity_message
 from .roadworks import (
     RoadworksConfig, first_block_side, laser_points, obstacle_in_sweep, steering, to_local,
 )
-from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason, usable_orientation
+from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
 def stamp_ns(stamp):
@@ -85,7 +85,7 @@ class RoadworksController(Node):
     def on_image(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.frame is None else self.frame.stamp_ns
-        if is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
+        if not is_late_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             self.frame = LaneSample(
                 stamp, self.steady.now().nanoseconds,
                 msg.width > 0 and msg.height > 0 and bool(msg.data),
@@ -94,7 +94,7 @@ class RoadworksController(Node):
     def on_odom(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = self.odometry[-1].stamp if self.odometry else None
-        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
+        if stamp <= 0 or is_late_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         position, rotation = msg.pose.pose.position, msg.pose.pose.orientation
         if not (math.isfinite(position.x) and math.isfinite(position.y)
@@ -108,7 +108,7 @@ class RoadworksController(Node):
     def on_scan(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.scan is None else self.scan.stamp
-        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
+        if stamp <= 0 or is_late_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         wall = self.steady.now().nanoseconds
         points = None

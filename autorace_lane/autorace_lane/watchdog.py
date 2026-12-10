@@ -4,11 +4,6 @@ from dataclasses import dataclass
 import math
 
 
-# A stamp may lead the node's ROS clock only by normal /clock delivery skew.
-# A larger lead is a wrong clock; caching it would block every later sample.
-MAX_FUTURE_STAMP_NS = 500_000_000
-
-
 @dataclass(frozen=True)
 class LaneSample:
     stamp_ns: int
@@ -30,13 +25,16 @@ def lane_stop_reason(sample, ros_now_ns, steady_now_ns, max_age_ns, max_silence_
     return None
 
 
-def is_newer_stamp(stamp_ns, latest_ns, now_ns, allow_repeat=False):
-    """Accept a sample that is not older than the cached one and not far in the future."""
-    if stamp_ns > now_ns + MAX_FUTURE_STAMP_NS:
+def is_late_stamp(stamp_ns, latest_ns, now_ns, allow_repeat=False):
+    """Whether a sample is older than the cached one and must not replace it.
+
+    A cached stamp ahead of the ROS clock is a clock fault, not a newer sample.
+    It stays cached so the stamp checks stop the robot at once, and any later
+    sample replaces it, so one bad stamp cannot block the stream.
+    """
+    if latest_ns is None or latest_ns > now_ns:
         return False
-    if latest_ns is None:
-        return True
-    return stamp_ns >= latest_ns if allow_repeat else stamp_ns > latest_ns
+    return stamp_ns < latest_ns if allow_repeat else stamp_ns <= latest_ns
 
 
 def usable_orientation(q):

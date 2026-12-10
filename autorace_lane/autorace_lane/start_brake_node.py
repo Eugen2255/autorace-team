@@ -18,7 +18,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
-from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason, usable_orientation
+from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
 FRAME_MAX_AGE_NS = 400_000_000
@@ -78,7 +78,7 @@ class StartBrakeNode(Node):
             return
         stamp = stamp_ns(msg.header.stamp)
         latest = self.odometry[-1].stamp_ns if self.odometry else None
-        if not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
+        if is_late_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         yaw = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
@@ -97,12 +97,14 @@ class StartBrakeNode(Node):
             return
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.frame is None else self.frame.stamp_ns
-        if not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
+        if is_late_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         received = self.steady.now().nanoseconds
         try:
-            if stamp <= 0 or self.get_clock().now().nanoseconds - stamp > FRAME_MAX_AGE_NS:
-                raise ValueError("Camera stamp is stale")
+            # A frame stamped ahead of the clock must not enter the green run either:
+            # its stamp would make every later green frame look older.
+            if stamp <= 0 or abs(self.get_clock().now().nanoseconds - stamp) > FRAME_MAX_AGE_NS:
+                raise ValueError("Camera stamp is outside the 0.4 s window")
             image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
             if min(image.shape[:2]) < 20:
                 raise ValueError("Image is too small")

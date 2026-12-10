@@ -12,7 +12,7 @@ from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .roadworks import laser_points, to_local
-from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason, usable_orientation
+from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
 def stamp_ns(stamp):
@@ -110,7 +110,7 @@ class SectionSensors:
     def on_image(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.frame is None else self.frame.stamp_ns
-        if is_newer_stamp(stamp, latest, self.ros_now()):
+        if not is_late_stamp(stamp, latest, self.ros_now()):
             self.camera = msg
             self.frame = LaneSample(stamp, self.steady.now().nanoseconds,
                                     msg.width > 0 and msg.height > 0 and bool(msg.data))
@@ -121,13 +121,13 @@ class SectionSensors:
         if stamp <= 0 or msg.orientation_covariance[0] < 0 or not usable_orientation(q):
             self.imu.clear()
             return
-        if is_newer_stamp(stamp, self.imu[-1][0] if self.imu else None, self.ros_now()):
+        if not is_late_stamp(stamp, self.imu[-1][0] if self.imu else None, self.ros_now()):
             self.imu.append((stamp, yaw_of(q)))
 
     def on_odom(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = self.odometry[-1].stamp if self.odometry else None
-        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.ros_now()):
+        if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
             return
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
@@ -157,7 +157,7 @@ class SectionSensors:
     def on_scan(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.scan is None else self.scan.stamp
-        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.ros_now()):
+        if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
             return
         pose = self.nearest_pose(stamp)
         points = None
