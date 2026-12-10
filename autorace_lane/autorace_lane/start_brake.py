@@ -9,6 +9,11 @@ import cv2
 import numpy as np
 
 
+GREEN_MIN_FRAMES = 3
+GREEN_MIN_RUN_NS = 110_000_000
+GREEN_MAX_GAP_NS = 400_000_000
+
+
 @dataclass(frozen=True)
 class StartBrakeConfig:
     cruise_mps: float = .24
@@ -86,24 +91,33 @@ class StartBrake:
     def __init__(self, config):
         self.config = config
         self.state = "waiting_green"
-        self.green_stamps = deque(maxlen=3)
+        self.clear_green()
         self.zone_estimates = deque(maxlen=3)
         self.stop_at_m = None
         self.speed = 0.0
 
+    def clear_green(self):
+        self.green_first_ns = self.green_last_ns = None
+        self.green_frames = 0
+
     def observe_signal(self, color, stamp_ns):
+        # Confirm green by the duration of an uninterrupted run of distinct frames,
+        # so the check does not depend on the camera frame rate.
         if color != "green":
-            self.green_stamps.clear()
-        elif not self.green_stamps or stamp_ns > self.green_stamps[-1]:
-            if self.green_stamps and stamp_ns - self.green_stamps[-1] > 400_000_000:
-                self.green_stamps.clear()
-            self.green_stamps.append(stamp_ns)
+            self.clear_green()
+        elif self.green_last_ns is None or stamp_ns > self.green_last_ns:
+            if self.green_last_ns is not None and stamp_ns - self.green_last_ns > GREEN_MAX_GAP_NS:
+                self.clear_green()
+            if self.green_first_ns is None:
+                self.green_first_ns = stamp_ns
+            self.green_last_ns = stamp_ns
+            self.green_frames += 1
 
     def start_if_green(self):
         if (
             self.state == "waiting_green"
-            and len(self.green_stamps) == self.green_stamps.maxlen
-            and self.green_stamps[-1] - self.green_stamps[0] >= 110_000_000
+            and self.green_frames >= GREEN_MIN_FRAMES
+            and self.green_last_ns - self.green_first_ns >= GREEN_MIN_RUN_NS
         ):
             self.state = "accelerating"
             return True
@@ -146,7 +160,7 @@ class StartBrake:
         return self.speed
 
     def invalidate(self):
-        self.green_stamps.clear()
+        self.clear_green()
         self.zone_estimates.clear()
         self.speed = 0.0
         if self.state in ("accelerating", "braking"):

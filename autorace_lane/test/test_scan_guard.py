@@ -28,6 +28,41 @@ def test_front_range_uses_usable_measurements(distance, expected):
     assert forward_range(scan, 0.0, math.radians(25)) == expected
 
 
+def front_scan(front_range, laser_yaw=0.0, rays=720):
+    increment = 2 * math.pi / rays
+    front = [
+        abs(math.remainder(-math.pi + i * increment + laser_yaw, math.tau)) <= math.radians(25)
+        for i in range(rays)
+    ]
+    scan = LaserScan(
+        angle_min=-math.pi, angle_increment=increment, range_min=0.05, range_max=12.0,
+        ranges=[front_range if in_front else math.inf for in_front in front],
+    )
+    return scan, [i for i, in_front in enumerate(front) if in_front]
+
+
+def test_blind_front_sector_cannot_clear_the_path():
+    scan, front = front_scan(math.nan)
+    scan.ranges[front[0]] = math.inf  # one usable ray among unmeasured ones
+    assert forward_range(scan, 0.0, math.radians(25)) is None
+
+
+def test_isolated_invalid_rays_still_measure_the_front():
+    scan, front = front_scan(0.30)
+    for i in front[::4]:
+        scan.ranges[i] = math.nan
+    assert forward_range(scan, 0.0, math.radians(25)) == pytest.approx(0.30)
+
+
+def test_blind_run_across_the_scan_seam_is_measured_whole():
+    # The reversed mount puts the robot's front at both ends of the ray array.
+    scan, front = front_scan(0.30, laser_yaw=math.pi)
+    for i in front:
+        if abs(math.remainder(-math.pi + i * scan.angle_increment, math.tau)) > math.radians(172):
+            scan.ranges[i] = math.nan  # 16 deg blind run split by the array seam
+    assert forward_range(scan, math.pi, math.radians(25)) is None
+
+
 @pytest.mark.parametrize(
     "sample, ros_now, steady_now, expected",
     [

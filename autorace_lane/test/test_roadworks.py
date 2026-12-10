@@ -43,6 +43,21 @@ def test_laser_mount_preserves_translation_and_heading():
     assert laser_points(scan, -.13, 0., math.pi) is None
 
 
+def test_blind_sector_cannot_clear_the_sweep():
+    rays = 720
+    ranges = [math.inf] * rays
+    scan = SimpleNamespace(
+        angle_min=-math.pi, angle_increment=2 * math.pi / rays, range_min=.05, range_max=12.,
+        ranges=ranges,
+    )
+    for i in range(300, 400):  # 50 deg without measurements, 86% of rays still usable
+        ranges[i] = math.nan
+    assert laser_points(scan, 0., 0., 0.) is None
+    for i in range(300, 400):
+        ranges[i] = math.nan if i % 4 == 0 else math.inf
+    assert laser_points(scan, 0., 0., 0.).shape == (0, 2)
+
+
 def test_sweep_stops_for_front_or_unexpected_rear_contact():
     assert obstacle_in_sweep(np.array([[.135, 0.]]), .075, 0.)
     assert obstacle_in_sweep(np.array([[-.22, .12]]), .075, 0.)

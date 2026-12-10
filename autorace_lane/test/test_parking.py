@@ -65,9 +65,23 @@ def test_wheel_travel_follows_measured_imu_heading():
 
     fused = HeadingOdometry()
     wheel_yaw = 1.40
-    fused.update(PlanarPose(1, 1, 0., 0., wheel_yaw), np.pi / 2)
+    fused.update(PlanarPose(1_000_000_000, 1, 0., 0., wheel_yaw), np.pi / 2)
     pose = fused.update(
-        PlanarPose(2, 2, .10 * np.cos(wheel_yaw), .10 * np.sin(wheel_yaw), wheel_yaw),
+        PlanarPose(1_200_000_000, 2, .10 * np.cos(wheel_yaw), .10 * np.sin(wheel_yaw), wheel_yaw),
         np.pi / 2,
     )
     assert (pose.x, pose.y, pose.yaw) == pytest.approx((0., .10, np.pi / 2))
+
+
+def test_wheel_odometry_restart_is_not_counted_as_travel():
+    from autorace_lane.section_sensors import HeadingOdometry, PlanarPose
+
+    fused = HeadingOdometry()
+    fused.update(PlanarPose(1_000_000_000, 0, 0., .50, np.pi / 2), np.pi / 2)
+    # The odometry source restarts at its origin while the robot stands still.
+    pose = fused.update(PlanarPose(1_033_000_000, 0, 0., 0., 0.), np.pi / 2)
+    assert (pose.x, pose.y) == pytest.approx((0., .50))
+    assert fused.jumps == 1
+    # Later travel is integrated from the restarted wheel origin.
+    pose = fused.update(PlanarPose(1_233_000_000, 0, .05, 0., 0.), np.pi / 2)
+    assert (pose.x, pose.y) == pytest.approx((0., .55))

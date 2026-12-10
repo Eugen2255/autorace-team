@@ -38,6 +38,19 @@ def test_green_needs_three_distinct_recent_frames_and_no_alternate_color():
     assert mission.start_if_green()
 
 
+@pytest.mark.parametrize("frame_hz", [15, 20, 30, 60])
+def test_green_confirmation_does_not_depend_on_camera_rate(frame_hz):
+    mission = StartBrake(CONFIG)
+    period_ns = 1_000_000_000 / frame_hz
+    for frame in range(frame_hz):  # one second of continuous green
+        elapsed_ns = round(frame * period_ns)
+        mission.observe_signal("green", 1_000_000_000 + elapsed_ns)
+        if mission.start_if_green():
+            break
+    assert mission.state == "accelerating"
+    assert 110_000_000 <= elapsed_ns <= 200_000_000
+
+
 def driving():
     mission = StartBrake(CONFIG)
     for stamp in (1_000_000_000, 1_100_000_000, 1_200_000_000):

@@ -43,15 +43,27 @@ class LaserObservation:
     points: np.ndarray | None
 
 
+# Wheel odometry that moves farther between two samples than the robot can drive
+# (0.40 m/s limit) has jumped, e.g. a restarted odometry source. Such a step is
+# not travel: the fused pose is kept and integration resumes from the new sample.
+MAX_WHEEL_SPEED_MPS = .60
+MAX_WHEEL_GAP_S = .50
+WHEEL_JUMP_MARGIN_M = .02
+
+
 class HeadingOdometry:
     """Integrate signed wheel travel along the independently measured IMU heading."""
 
     def __init__(self):
         self.raw = self.fused = None
+        self.jumps = 0
 
     def update(self, raw, heading):
         if self.raw is None:
             x, y = raw.x, raw.y
+        elif self.is_jump(raw):
+            self.jumps += 1
+            x, y = self.fused.x, self.fused.y
         else:
             raw_mid = self.raw.yaw + math.remainder(raw.yaw - self.raw.yaw, math.tau) / 2
             heading_mid = self.fused.yaw + math.remainder(heading - self.fused.yaw, math.tau) / 2
@@ -63,11 +75,17 @@ class HeadingOdometry:
         self.fused = PlanarPose(raw.stamp, raw.received, x, y, heading)
         return self.fused
 
+    def is_jump(self, raw):
+        step = math.hypot(raw.x - self.raw.x, raw.y - self.raw.y)
+        elapsed = min(max((raw.stamp - self.raw.stamp) / 1e9, 0.), MAX_WHEEL_GAP_S)
+        return step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
+
 
 class SectionSensors:
     def __init__(self, node, steady, use_imu_heading=False):
         self.steady = steady
         self.use_imu_heading = use_imu_heading
+        self.logger = node.get_logger()
         self.imu = deque(maxlen=64)
         self.odometry = deque(maxlen=32)
         self.clear()
@@ -119,7 +137,11 @@ class SectionSensors:
             imu_stamp, heading = min(self.imu, key=lambda value: abs(value[0] - stamp))
             if abs(imu_stamp - stamp) > 120_000_000:
                 return
+            jumps = self.heading_odometry.jumps
             pose = self.heading_odometry.update(pose, heading)
+            if self.heading_odometry.jumps != jumps:
+                self.logger.warning(
+                    f"Wheel odometry jumped to ({p.x:.3f}, {p.y:.3f}); keeping the fused pose")
         self.odometry.append(pose)
 
     def nearest_pose(self, stamp):
