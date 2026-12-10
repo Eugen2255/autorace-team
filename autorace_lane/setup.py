@@ -31,6 +31,7 @@ setup(
             "launch/parking.launch.py",
             "launch/gate_finish.launch.py",
             "launch/autorace_lap.launch.py",
+            "launch/robocar_real.launch.py",
         ]),
     ],
     install_requires=["setuptools"],

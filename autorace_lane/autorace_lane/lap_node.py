@@ -12,6 +12,7 @@ from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
 
 from .controller import LanePID, PIDConfig
@@ -34,8 +35,13 @@ class LapController(Node):
     def __init__(self):
         super().__init__("autorace_lap")
         self.declare_parameter("enabled", False)
+        # Heading from the IMU orientation; false takes it from /odom instead
+        # (needed when the IMU message carries no orientation).
+        use_imu_heading = self.declare_parameter(
+            "use_imu_heading", True, descriptor=ParameterDescriptor(read_only=True)
+        ).value
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
-        self.sensors = SectionSensors(self, self.steady, use_imu_heading=True)
+        self.sensors = SectionSensors(self, self.steady, use_imu_heading=use_imu_heading)
         self.bridge = CvBridge()
         self.start = StartBrake(StartBrakeConfig())
         self.pid = LanePID(PIDConfig())

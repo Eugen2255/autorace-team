@@ -80,6 +80,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=5.)
     parser.add_argument("--domain", type=int, help="Expected numeric ROS_DOMAIN_ID")
+    parser.add_argument("--image-topic", default="/camera/image_raw")
+    parser.add_argument("--imu-topic", default="/imu",
+                        help="The real robocar publishes /ap/imu/experimental/data")
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be positive and finite")
@@ -92,8 +95,8 @@ def main():
     checks = {}
     try:
         for topic, message, inspect in (
-            ("/camera/image_raw", Image, camera), ("/scan", LaserScan, scan),
-            ("/odom", Odometry, odometry), ("/imu", Imu, imu),
+            (args.image_topic, Image, camera), ("/scan", LaserScan, scan),
+            ("/odom", Odometry, odometry), (args.imu_topic, Imu, imu),
         ):
             check = SensorCheck()
             checks[topic] = check
