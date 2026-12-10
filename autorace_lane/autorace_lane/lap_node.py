@@ -19,7 +19,8 @@ from .controller import LanePID, PIDConfig
 from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
 from .guard import velocity_message
 from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
-from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied
+from .camera_model import declare_camera
+from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors
 from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
 from .section_sensors import SectionSensors, stamp_ns
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
@@ -43,7 +44,16 @@ class LapController(Node):
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=use_imu_heading)
         self.bridge = CvBridge()
-        self.start = StartBrake(StartBrakeConfig())
+        # One camera model for the start zone, parking and stop-line checks.
+        self.camera = declare_camera(self)
+        self.marker_colors = marker_colors(self.declare_parameter(
+            "parking_marker_colors", ["green"], descriptor=ParameterDescriptor(read_only=True)
+        ).value)
+        self.start = StartBrake(StartBrakeConfig(
+            camera_height_m=self.camera.height_m, camera_forward_m=self.camera.forward_m,
+            camera_pitch_rad=self.camera.pitch_rad,
+            camera_focal_width_ratio=self.camera.focal_width_ratio,
+        ))
         self.pid = LanePID(PIDConfig())
         self.roadworks = RoadworksConfig()
         self.parking = Parking(ParkingConfig())
@@ -185,7 +195,8 @@ class LapController(Node):
                 if sample is not None:
                     image, frame_pose, _ = sample
                     self.last_scan = scan.stamp
-                    visual = camera_occupied(image, section_pose(frame_pose, PARKING), self.parking.config)
+                    visual = camera_occupied(image, section_pose(frame_pose, PARKING),
+                                             self.parking.config, self.camera, self.marker_colors)
                     lidar = lidar_occupied(self.survey_points(PARKING), self.parking.config)
                     self.parking.observe(visual, lidar)
                     if self.parking.free_cell is not None:
@@ -202,7 +213,8 @@ class LapController(Node):
                 image, frame_pose, stamp = sample
                 position = gate_position(image)
                 self.status("barrier", position or "unknown")
-                self.gate.observe(stop_line_distance(image), position, section_pose(frame_pose, GATE)[0], stamp)
+                self.gate.observe(stop_line_distance(image, self.camera), position,
+                                  section_pose(frame_pose, GATE)[0], stamp)
         linear, angular, status = self.gate.command(section_pose(pose, GATE), now)
         if self.gate.stage == "finished":
             self.enter("finished")

@@ -13,6 +13,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
 
+from .camera_model import declare_camera
 from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
 from .guard import velocity_message
 from .roadworks import obstacle_in_sweep, to_local
@@ -32,6 +33,7 @@ class GateFinishNode(Node):
         })
         self.mission = GateFinish(config)
         self.declare_parameter("enabled", False)
+        self.camera = declare_camera(self)
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=True)
         self.bridge = CvBridge()
@@ -61,7 +63,7 @@ class GateFinishNode(Node):
         progress, _, _ = at_frame.relative_to(self.origin)
         try:
             bgr = self.bridge.imgmsg_to_cv2(self.sensors.camera, desired_encoding="bgr8")
-            distance, position = stop_line_distance(bgr), gate_position(bgr)
+            distance, position = stop_line_distance(bgr, self.camera), gate_position(bgr)
         except (CvBridgeError, cv2.error, ValueError, TypeError, ZeroDivisionError):
             distance = position = None
         self.mission.observe(distance, position, progress, stamp)

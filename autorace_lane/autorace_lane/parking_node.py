@@ -14,7 +14,8 @@ from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
 
 from .guard import velocity_message
-from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied
+from .camera_model import declare_camera
+from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors
 from .roadworks import obstacle_in_sweep, to_local
 from .section_sensors import SectionSensors
 
@@ -31,6 +32,10 @@ class ParkingNode(Node):
             for field in fields(defaults)
         })
         self.declare_parameter("enabled", False)
+        self.camera = declare_camera(self)
+        self.marker_colors = marker_colors(self.declare_parameter(
+            "parking_marker_colors", ["green"], descriptor=readonly
+        ).value)
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=True)
         self.bridge = CvBridge()
@@ -63,7 +68,8 @@ class ParkingNode(Node):
         points = to_local(scan.points, origin.x, origin.y, origin.yaw)
         try:
             bgr = self.bridge.imgmsg_to_cv2(sensors.camera, desired_encoding="bgr8")
-            visual = camera_occupied(bgr, at_frame.relative_to(origin), self.config)
+            visual = camera_occupied(bgr, at_frame.relative_to(origin), self.config,
+                                     self.camera, self.marker_colors)
         except (CvBridgeError, cv2.error, ValueError, TypeError):
             visual = None
         self.mission.observe(visual, lidar_occupied(points, self.config))

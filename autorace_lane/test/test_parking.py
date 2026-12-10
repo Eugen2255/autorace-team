@@ -4,7 +4,10 @@ import cv2
 import numpy as np
 import pytest
 
-from autorace_lane.parking import Parking, ParkingConfig, camera_occupied, lidar_occupied
+from autorace_lane.camera_model import CameraModel
+from autorace_lane.parking import (
+    Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors, marker_window,
+)
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "parking_frames"
@@ -16,6 +19,42 @@ def test_camera_recognises_one_occupied_bay(index, side):
     image = cv2.imread(str(FIXTURES / f"{side}.png"))
     assert camera_occupied(image, (0., 0., .65), CONFIG) == index
     assert camera_occupied(np.zeros_like(image), (0., 0., .65), CONFIG) is None
+
+
+SURVEY = (0., 0., .65)
+
+
+def marker_image(bgr, cell, height_fraction=1.):
+    """Draw an upright marker of the given colour where the camera expects one."""
+    image = np.zeros((480, 640, 3), np.uint8)
+    left, top, right, bottom, marker_px = marker_window(
+        SURVEY, CONFIG.cells[cell], CONFIG, CameraModel(), 640, 480)
+    centre_u, centre_v = (left + right) // 2, (top + bottom) // 2
+    bottom_v = centre_v + round(marker_px / 2)
+    half_width = (right - left) // 6
+    image[bottom_v - round(marker_px * height_fraction):bottom_v,
+          centre_u - half_width:centre_u + half_width] = bgr
+    return image
+
+
+@pytest.mark.parametrize("colour, bgr", [("blue", (200, 60, 20)), ("white", (240, 240, 240))])
+@pytest.mark.parametrize("cell", [0, 1])
+def test_camera_accepts_the_configured_marker_colour(colour, bgr, cell):
+    image = marker_image(bgr, cell)
+    assert camera_occupied(image, SURVEY, CONFIG, colors=(colour,)) == cell
+    assert camera_occupied(image, SURVEY, CONFIG, colors=("green",)) is None
+
+
+def test_flat_marking_of_the_marker_colour_is_not_a_marker():
+    flat = marker_image((200, 60, 20), 0, height_fraction=.2)  # like a cell line on the floor
+    assert camera_occupied(flat, SURVEY, CONFIG, colors=("blue",)) is None
+
+
+@pytest.mark.parametrize("names", [[], ["red"], ["green", "orange"]])
+def test_marker_colour_names_are_validated(names):
+    with pytest.raises(ValueError):
+        marker_colors(names)
+    assert marker_colors(["blue", "white"]) == ("blue", "white")
 
 
 def test_lidar_requires_exclusive_occupancy():

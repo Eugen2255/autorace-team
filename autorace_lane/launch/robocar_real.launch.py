@@ -4,21 +4,33 @@ No simulator, no robot_state_publisher and no cmd_vel adapter: on the robot
 robocar_runtime publishes TF and /odom and takes /cmd_vel. Every node runs on
 wall-clock time, and the IMU comes from the autopilot topic instead of /imu.
 
-    ros2 launch autorace_lane robocar_real.launch.py              # full lap
+    ros2 launch autorace_lane robocar_real.launch.py camera_driver:=v4l2_camera record:=true
     ros2 launch autorace_lane robocar_real.launch.py mode:=lane   # lane keeping only
+
+The controllers publish to /cmd_vel_request; cmd_session forwards to /cmd_vel and
+re-enables the runtime's control session after every stop (a zero command ends it).
 """
 
+from datetime import datetime
+import os
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, GroupAction
 from launch.conditions import IfCondition
 from launch.substitutions import EqualsSubstitution, LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
 # Listed last in each node's parameters, so it overrides use_sim_time in the YAML.
 WALL_CLOCK = {"use_sim_time": False}
+RECORDED_TOPICS = [
+    "/camera/camera_info", "/scan", "/odom", "/tf", "/tf_static", "/cmd_vel", "/cmd_vel_request",
+    "/ap/status", "/lane_detector/center", "/lane_guard/status",
+    "/autorace_lap/stage", "/autorace_lap/status", "/autorace_lap/signal",
+    "/autorace_lap/first_block", "/autorace_lap/free_cell", "/autorace_lap/barrier",
+]
 
 
 def generate_launch_description():
@@ -26,13 +38,16 @@ def generate_launch_description():
     mode = LaunchConfiguration("mode")
     image_topic = LaunchConfiguration("image_topic")
     imu_topic = LaunchConfiguration("imu_topic")
+    robot_params = LaunchConfiguration("robot_params")
+    session_manager = LaunchConfiguration("session_manager")
 
     def config(name):
         return PathJoinSubstitution([share, "config", name])
 
-    def when(value):
-        return IfCondition(EqualsSubstitution(mode, value))
+    def when(configuration, value):
+        return IfCondition(EqualsSubstitution(configuration, value))
 
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     return LaunchDescription([
         DeclareLaunchArgument(
             "mode", default_value="lap", choices=["lap", "lane"],
@@ -50,35 +65,76 @@ def generate_launch_description():
             "use_imu_heading", default_value="true", choices=["true", "false"],
             description="false takes the heading from /odom when the IMU has no orientation",
         ),
+        DeclareLaunchArgument(
+            "session_manager", default_value="true", choices=["true", "false"],
+            description="Re-enable Guided and control after each stop (zero command ends it)",
+        ),
+        DeclareLaunchArgument(
+            "camera_driver", default_value="none", choices=["none", "v4l2_camera"],
+            description="Start a camera driver; none when the camera runs elsewhere",
+        ),
+        DeclareLaunchArgument(
+            "record", default_value="false", choices=["true", "false"],
+            description="Record camera (compressed), lidar, commands and states to MCAP",
+        ),
+        DeclareLaunchArgument(
+            "bag_dir", default_value=os.path.expanduser(f"~/autorace_bags/run-{stamp}"),
+        ),
+        DeclareLaunchArgument(
+            "robot_params", default_value=config("robocar_real.yaml"),
+            description="Camera model, parking marker colours and camera driver settings",
+        ),
         DeclareLaunchArgument("detector_params", default_value=config("lane_detector_2026.yaml")),
         DeclareLaunchArgument("controller_params", default_value=config("lane_controller.yaml")),
         DeclareLaunchArgument("guard_params", default_value=config("lane_guard_2026.yaml")),
         Node(
+            package="v4l2_camera", executable="v4l2_camera_node", name="v4l2_camera",
+            output="screen", condition=when(LaunchConfiguration("camera_driver"), "v4l2_camera"),
+            parameters=[robot_params, WALL_CLOCK],
+            remappings=[("image_raw", image_topic), ("camera_info", "/camera/camera_info")],
+        ),
+        Node(
             package="autorace_lane", executable="lane_detector", output="screen",
             parameters=[
                 LaunchConfiguration("detector_params"),
+                robot_params,
                 {"image_topic": image_topic, "imu_topic": imu_topic},
                 WALL_CLOCK,
             ],
         ),
+        GroupAction([
+            # The controllers' commands go through cmd_session to the runtime.
+            SetRemap(src="/cmd_vel", dst="/cmd_vel_request", condition=IfCondition(session_manager)),
+            Node(
+                package="autorace_lane", executable="autorace_lap", output="screen",
+                condition=when(mode, "lap"),
+                parameters=[
+                    robot_params,
+                    {"use_imu_heading": ParameterValue(
+                        LaunchConfiguration("use_imu_heading"), value_type=bool)},
+                    WALL_CLOCK,
+                ],
+                remappings=[("/imu", imu_topic), ("/camera/image_raw", image_topic)],
+            ),
+            Node(
+                package="autorace_lane", executable="lane_controller", output="screen",
+                condition=when(mode, "lane"),
+                parameters=[LaunchConfiguration("controller_params"), WALL_CLOCK],
+            ),
+            Node(
+                package="autorace_lane", executable="lane_guard", output="screen",
+                condition=when(mode, "lane"),
+                parameters=[LaunchConfiguration("guard_params"), WALL_CLOCK],
+            ),
+        ]),
         Node(
-            package="autorace_lane", executable="autorace_lap", output="screen",
-            condition=when("lap"),
-            parameters=[
-                {"use_imu_heading": ParameterValue(
-                    LaunchConfiguration("use_imu_heading"), value_type=bool)},
-                WALL_CLOCK,
-            ],
-            remappings=[("/imu", imu_topic), ("/camera/image_raw", image_topic)],
+            package="autorace_lane", executable="cmd_session", output="screen",
+            condition=IfCondition(session_manager), parameters=[WALL_CLOCK],
         ),
-        Node(
-            package="autorace_lane", executable="lane_controller", output="screen",
-            condition=when("lane"),
-            parameters=[LaunchConfiguration("controller_params"), WALL_CLOCK],
-        ),
-        Node(
-            package="autorace_lane", executable="lane_guard", output="screen",
-            condition=when("lane"),
-            parameters=[LaunchConfiguration("guard_params"), WALL_CLOCK],
+        ExecuteProcess(
+            condition=IfCondition(LaunchConfiguration("record")), output="screen",
+            cmd=["ros2", "bag", "record", "-s", "mcap", "--storage-preset-profile", "zstd_fast",
+                 "-o", LaunchConfiguration("bag_dir"), "--topics",
+                 [image_topic, "/compressed"], imu_topic, *RECORDED_TOPICS],
         ),
     ])

@@ -20,6 +20,7 @@ setup(
             "config/roadworks_2026.yaml",
             "config/parking_2026.yaml",
             "config/gate_finish_2026.yaml",
+            "config/robocar_real.yaml",
         ]),
         (f"share/{package_name}/launch", [
             "launch/lane_detector.launch.py",
@@ -52,6 +53,7 @@ setup(
             "start_brake = autorace_lane.start_brake_node:main",
             "turn_controller = autorace_lane.turn_controller:main",
             "inspect_frames = autorace_lane.inspect_frames:main",
+            "cmd_session = autorace_lane.cmd_session:main",
         ],
     },
 )

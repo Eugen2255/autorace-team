@@ -8,6 +8,8 @@ from statistics import median
 import cv2
 import numpy as np
 
+from .camera_model import CameraModel
+
 
 @dataclass(frozen=True)
 class GateFinishConfig:
@@ -27,7 +29,7 @@ class GateFinishConfig:
             raise ValueError("The stop and finish must lie ahead of the U-turn interconnection")
 
 
-def stop_line_distance(bgr):
+def stop_line_distance(bgr, camera=CameraModel()):
     """Project the nearest edge of a wide white transverse marking."""
     h, w = bgr.shape[:2]
     top = int(.55 * h)
@@ -40,10 +42,13 @@ def stop_line_distance(bgr):
     edge = indices[-1]
     if np.count_nonzero(full[max(0, edge-7):edge+1]) < 6:
         return None
-    focal = .318535 * w
+    focal = camera.focal_width_ratio * w
     ray = (edge + top + .5 - h / 2) / focal
-    sine, cosine = math.sin(.20), math.cos(.20)
-    distance = .065 + .103 * (cosine - ray * sine) / (sine + ray * cosine)
+    sine, cosine = math.sin(camera.pitch_rad), math.cos(camera.pitch_rad)
+    down = sine + ray * cosine
+    if down <= 0:
+        return None
+    distance = camera.forward_m + camera.height_m * (cosine - ray * sine) / down
     return distance if .11 <= distance <= .67 else None
 
 

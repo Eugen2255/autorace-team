@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
+from autorace_lane.camera_model import CameraModel
 from autorace_lane.gate_finish import (
     GateFinish, GateFinishConfig, final_route, gate_position, stop_line_distance,
 )
@@ -20,6 +21,14 @@ def test_positive_barrier_position_and_transverse_stop_line(position):
     assert stop_line_distance(im) == pytest.approx(.14, abs=.02)
     assert gate_position(np.zeros_like(im)) is None
     assert stop_line_distance(np.zeros_like(im)) is None
+
+
+def test_stop_line_distance_follows_the_camera_model():
+    im = cv2.imread(str(FIXTURES / "closed.png"))
+    default = stop_line_distance(im)
+    assert stop_line_distance(im, CameraModel()) == default
+    # A camera mounted higher sees the same image row farther away.
+    assert stop_line_distance(im, CameraModel(height_m=.123)) > default + .01
 
 
 def test_waits_for_three_confirmed_open_frames_after_closed():

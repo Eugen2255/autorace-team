@@ -7,6 +7,26 @@ import math
 import cv2
 import numpy as np
 
+from .camera_model import CameraModel
+
+
+# The regulations allow a blue, green or white occupied-cell marker, at least 200 mm tall.
+MARKER_HSV = {
+    "green": ((48, 95, 80), (94, 255, 255)),
+    "blue": ((100, 95, 60), (130, 255, 255)),
+    "white": ((0, 0, 200), (179, 40, 255)),
+}
+MARKER_CENTRE_M = .10
+MARKER_MIN_HEIGHT_M = .20
+
+
+def marker_colors(names):
+    """Validate a list of marker colour names from a ROS parameter."""
+    colors = tuple(names)
+    if not colors or any(color not in MARKER_HSV for color in colors):
+        raise ValueError(f"Marker colours must be a non-empty subset of {sorted(MARKER_HSV)}")
+    return colors
+
 
 @dataclass(frozen=True)
 class ParkingConfig:
@@ -50,34 +70,51 @@ def lidar_occupied(points, config):
     return exclusive_cell(votes, minimum=5, noise_floor=2)
 
 
-def camera_occupied(bgr, pose, config):
-    """Confirm visually that one surveyed cell contains the green marker."""
-    height, width = bgr.shape[:2]
+def marker_window(pose, cell_x, config, camera, width, height):
+    """Image box around one cell's marker and the marker's height in pixels, or None."""
     x, y, yaw = pose
     cosine, sine = math.cos(yaw), math.sin(yaw)
-    focal = .318535 * width
+    focal = camera.focal_width_ratio * width
+    dx, dy = cell_x - x, config.marker_y_m - y
+    forward = cosine * dx + sine * dy - camera.forward_m
+    lateral = -sine * dx + cosine * dy - camera.lateral_m
+    down = camera.height_m - MARKER_CENTRE_M
+    pitch_cos, pitch_sin = math.cos(camera.pitch_rad), math.sin(camera.pitch_rad)
+    depth = forward * pitch_cos + down * pitch_sin
+    if depth <= 0:
+        return None
+    u = width / 2 - focal * lateral / depth
+    v = height / 2 + focal * (down * pitch_cos - forward * pitch_sin) / depth
+    half_w = max(8, round(.15 * focal / depth))
+    half_h = max(8, round(.11 * focal / depth))
+    return (round(u) - half_w, round(v) - half_h, round(u) + half_w, round(v) + half_h,
+            MARKER_MIN_HEIGHT_M * focal / depth)
+
+
+def marker_mask(bgr, colors):
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (48, 95, 80), (94, 255, 255))
+    mask = np.zeros(bgr.shape[:2], dtype=np.uint8)
+    for color in colors:
+        mask |= cv2.inRange(hsv, *MARKER_HSV[color])
+    return mask
+
+
+def camera_occupied(bgr, pose, config, camera=CameraModel(), colors=("green",)):
+    """Confirm visually that one surveyed cell contains the occupied-cell marker."""
+    height, width = bgr.shape[:2]
+    mask = marker_mask(bgr, colors)
     votes = []
     for center in config.cells:
-        dx, dy = center - x, config.marker_y_m - y
-        forward = cosine * dx + sine * dy - .065
-        lateral = -sine * dx + cosine * dy + .00567
-        down = .103 - .10
-        depth = forward * math.cos(.20) + down * math.sin(.20)
-        if depth <= 0:
+        window = marker_window(pose, center, config, camera, width, height)
+        if window is None:
             return None
-        u = width / 2 - focal * lateral / depth
-        v = height / 2 + focal * (down * math.cos(.20) - forward * math.sin(.20)) / depth
-        half_w = max(8, round(.15 * focal / depth))
-        half_h = max(8, round(.11 * focal / depth))
-        left, top = round(u) - half_w, round(v) - half_h
-        right, bottom = round(u) + half_w, round(v) + half_h
+        left, top, right, bottom, marker_px = window
         if left < 0 or top < 0 or right > width or bottom > height:
             return None
-        roi = green[top:bottom, left:right]
-        _, _, components, _ = cv2.connectedComponentsWithStats(roi)
-        votes.append(max(components[1:, cv2.CC_STAT_AREA], default=0))
+        _, _, components, _ = cv2.connectedComponentsWithStats(mask[top:bottom, left:right])
+        # Only an upright blob can be the marker: flat cell lines and tape are rejected.
+        upright = components[1:][components[1:, cv2.CC_STAT_HEIGHT] >= .5 * marker_px]
+        votes.append(max(upright[:, cv2.CC_STAT_AREA], default=0))
     scale = width * height / (640 * 480)
     return exclusive_cell(votes, minimum=max(8, 30 * scale), noise_floor=max(2, 10 * scale))
 

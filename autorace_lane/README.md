@@ -176,11 +176,11 @@ ros2 param set /lane_controller enabled false
 
 ## Запуск на реальном robocar
 
-На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true`. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Драйвер камеры курс не запускает: его поднимает команда, и он должен публиковать сырой `sensor_msgs/msg/Image`. Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`.
+На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true`. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`.
 
 ```bash
-ros2 launch autorace_lane robocar_real.launch.py              # полный круг
-ros2 launch autorace_lane robocar_real.launch.py mode:=lane   # только удержание полосы с lane_guard
+ros2 launch autorace_lane robocar_real.launch.py camera_driver:=v4l2_camera record:=true  # полный круг
+ros2 launch autorace_lane robocar_real.launch.py mode:=lane camera_driver:=v4l2_camera   # только удержание полосы
 ```
 
 Отличия от запусков для Gazebo:
@@ -188,12 +188,16 @@ ros2 launch autorace_lane robocar_real.launch.py mode:=lane   # только у�
 - симулятор, `robot_state_publisher` и адаптер `cmd_vel` не запускаются;
 - все ноды работают по часам компьютера: `use_sim_time:=false` перекрывает значение из YAML, потому что `/clock` на роботе нет;
 - IMU берётся из `/ap/imu/experimental/data`, другой топик задаётся аргументом `imu_topic`;
-- топик камеры задаётся аргументом `image_topic` (по умолчанию `/camera/image_raw`);
 - если сообщение IMU робота не несёт ориентацию (`orientation_covariance[0] < 0`), запустите с `use_imu_heading:=false`: курс возьмётся из `/odom`.
 
-Движение по-прежнему включается командой `ros2 param set /autorace_lap enabled true` (в режиме `lane` — `ros2 param set /lane_controller enabled true`).
+**Сессия управления.** Runtime завершает сессию на нулевой команде и после 0,3 с без команд, а следующее движение требует Guided и нового `/robocar/enable_control`. Поэтому контроллеры публикуют в `/cmd_vel_request`, а нода `cmd_session` пересылает команды в `/cmd_vel`. Перед первой ненулевой командой после остановки она вызывает `/ap/mode_switch` (режим 15, Guided) и `/robocar/enable_control`. Нули на светофоре, в зоне торможения, на парковке и у шлагбаума завершают сессию, а следующее движение снова её включает. Если автопилот сам выходит из Guided (кнопка оператора, защитный Hold runtime), `cmd_session` не включает управление, пока контроллер сам не остановится. Останавливать заезд следует командой `ros2 param set /autorace_lap enabled false`, кнопкой Safety или Disarm: вызов `/robocar/enable_control false` при движущемся контроллере не гарантирует остановку. Для отладки без посредника есть `session_manager:=false`.
 
-Пока не учтено:
+**Камера.** С `camera_driver:=v4l2_camera` запуск поднимает драйвер `v4l2_camera` (пакет `ros-lyrical-v4l2-camera`), который публикует `/camera/image_raw` и `/camera/camera_info`. Устройство, формат и размер кадра (896 × 672) задаются в [config/robocar_real.yaml](config/robocar_real.yaml). Если камера запускается отдельно, оставьте `camera_driver:=none` и укажите её топик в `image_topic`.
 
-- **Нулевая команда завершает сессию runtime.** По руководству нулевой `TwistStamped` или 0,3 с без команд переводят робота в Hold. Для следующего движения нужны Guided и новый `/robocar/enable_control`. Контроллеры команды публикуют нули на каждой остановке (светофор, зона торможения, парковка, шлагбаум, остановки защиты), поэтому без повторного включения робот остановится насовсем.
-- Камера, цвета и геометрия откалиброваны по Gazebo. Фокус, высоту и наклон камеры нужно сверить с реальным кадром и `camera_info`, а пороги HSV — с кадрами под освещением трассы. Маркер занятой клетки по регламенту может быть синим, зелёным или белым, а детектор парковки ищет только зелёный.
+**Модель камеры и маркер парковки.** В `robocar_real.yaml` одна модель камеры для детектора полосы, зоны торможения, парковки и стоп-линии: `camera_height_m`, `camera_forward_m`, `camera_lateral_m`, `camera_pitch_rad` и `camera_focal_width_ratio` (fx / ширина кадра из `camera_info`). Сейчас там значения симулятора: их нужно заменить измеренными. Цвет маркера занятой клетки задаёт `parking_marker_colors`. По регламенту он синий, зелёный или белый, поэтому по умолчанию разрешены все три; оставьте только цвет на трассе. Засчитывается лишь вертикальное пятно не ниже половины 200-миллиметрового маркера, так что плоские линии разметки того же цвета не мешают. Пороги HSV для синего и белого пока не проверены на реальных кадрах.
+
+**Запись.** С `record:=true` запуск пишет MCAP в `~/autorace_bags/run-<время>`: сжатый кадр камеры, `/scan`, `/odom`, IMU, TF, команды до и после `cmd_session`, `/ap/status` и состояния контроллеров. Сжатый кадр требует пакета `ros-lyrical-compressed-image-transport`.
+
+Движение включается командой `ros2 param set /autorace_lap enabled true` (в режиме `lane` — `ros2 param set /lane_controller enabled true`).
+
+Пороги HSV лент, светодиодов светофора, зоны торможения и флажка шлагбаума откалиброваны по Gazebo. Их нужно проверить и при необходимости перенастроить по записанным кадрам с трассы (`inspect_frames`).
