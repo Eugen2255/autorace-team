@@ -15,7 +15,7 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .scan_guard import ScanSample, forward_range, scan_stop_reason
-from .watchdog import LaneSample, lane_stop_reason
+from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason
 
 
 def velocity_message(linear, angular, stamp=None):
@@ -113,9 +113,13 @@ class LaneGuard(Node):
         return self.frame_reason(ros_now, steady_now)
 
     def on_scan(self, msg):
-        _, steady_now = self.times()
+        ros_now, steady_now = self.times()
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
-        if self.scan is not None and stamp == self.scan.stamp_ns:
+        latest = None if self.scan is None else self.scan.stamp_ns
+        # A late, older scan must not replace a newer one that may show an obstacle.
+        if not is_newer_stamp(stamp, latest, ros_now, allow_repeat=True):
+            return
+        if stamp == latest:
             steady_now = self.scan.received_ns
 
         nearest = None
@@ -139,6 +143,9 @@ class LaneGuard(Node):
     def on_center(self, msg):
         ros_now, steady_now = self.times()
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        latest = None if self.sample is None else self.sample.stamp_ns
+        if not is_newer_stamp(stamp, latest, ros_now, allow_repeat=True):
+            return
         valid = 0 <= msg.point.x <= 1 and 0 <= msg.point.y <= 1
         if not valid or self.frame_reason(ros_now, steady_now):
             self.command = None

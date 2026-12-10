@@ -271,8 +271,13 @@ def detect(bgr, config, pitch=0.0, prior_half_width=None):
     usable = np.flatnonzero((pair_widths >= min_width) & (pair_widths <= max_width))
 
     center = half_width = None
-    has_yellow = np.isfinite(left_observed).any()
-    has_white = np.isfinite(right_observed).any()
+    if config.projected_tape_tracking:
+        # Paired tracking records no edge without a pair, so check each tape alone.
+        has_yellow = any(runs(yellow[row], min_run_px) for row in rows)
+        has_white = any(runs(white[row], min_run_px) for row in rows)
+    else:
+        has_yellow = np.isfinite(left_observed).any()
+        has_white = np.isfinite(right_observed).any()
     if not has_yellow and not has_white:
         reason = "missing_both"
     elif not has_yellow:

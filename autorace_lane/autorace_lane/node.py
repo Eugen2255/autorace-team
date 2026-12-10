@@ -15,6 +15,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, Imu
 
 from .detector import DetectorConfig, detect, overlay
+from .watchdog import usable_orientation
 
 
 class LaneDetector(Node):
@@ -54,9 +55,9 @@ class LaneDetector(Node):
 
     def on_imu(self, msg):
         q = msg.orientation
-        sine = 2 * (q.w * q.y - q.z * q.x)
-        if msg.orientation_covariance[0] < 0 or not math.isfinite(sine):
+        if msg.orientation_covariance[0] < 0 or not usable_orientation(q):
             return
+        sine = 2 * (q.w * q.y - q.z * q.x)
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
         if self.pitch_samples and stamp < self.pitch_samples[-1][0]:
             self.pitch_samples.clear()

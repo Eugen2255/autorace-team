@@ -12,7 +12,7 @@ from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .roadworks import laser_points, to_local
-from .watchdog import LaneSample, lane_stop_reason
+from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason, usable_orientation
 
 
 def stamp_ns(stamp):
@@ -86,6 +86,7 @@ class SectionSensors:
         self.steady = steady
         self.use_imu_heading = use_imu_heading
         self.logger = node.get_logger()
+        self.clock = node.get_clock()
         self.imu = deque(maxlen=64)
         self.odometry = deque(maxlen=32)
         self.clear()
@@ -103,9 +104,13 @@ class SectionSensors:
         self.imu.clear()
         self.heading_odometry = HeadingOdometry()
 
+    def ros_now(self):
+        return self.clock.now().nanoseconds
+
     def on_image(self, msg):
         stamp = stamp_ns(msg.header.stamp)
-        if self.frame is None or stamp > self.frame.stamp_ns:
+        latest = None if self.frame is None else self.frame.stamp_ns
+        if is_newer_stamp(stamp, latest, self.ros_now()):
             self.camera = msg
             self.frame = LaneSample(stamp, self.steady.now().nanoseconds,
                                     msg.width > 0 and msg.height > 0 and bool(msg.data))
@@ -113,21 +118,20 @@ class SectionSensors:
     def on_imu(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         q = msg.orientation
-        if stamp <= 0 or msg.orientation_covariance[0] < 0 or not all(
-            math.isfinite(value) for value in (q.x, q.y, q.z, q.w)
-        ):
+        if stamp <= 0 or msg.orientation_covariance[0] < 0 or not usable_orientation(q):
             self.imu.clear()
             return
-        if not self.imu or stamp > self.imu[-1][0]:
+        if is_newer_stamp(stamp, self.imu[-1][0] if self.imu else None, self.ros_now()):
             self.imu.append((stamp, yaw_of(q)))
 
     def on_odom(self, msg):
         stamp = stamp_ns(msg.header.stamp)
-        if stamp <= 0 or (self.odometry and stamp <= self.odometry[-1].stamp):
+        latest = self.odometry[-1].stamp if self.odometry else None
+        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.ros_now()):
             return
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
-        if not all(math.isfinite(value) for value in (p.x, p.y, q.x, q.y, q.z, q.w)):
+        if not (math.isfinite(p.x) and math.isfinite(p.y) and usable_orientation(q)):
             self.odometry.clear()
             return
         pose = PlanarPose(stamp, self.steady.now().nanoseconds, p.x, p.y, yaw_of(q))
@@ -152,7 +156,8 @@ class SectionSensors:
 
     def on_scan(self, msg):
         stamp = stamp_ns(msg.header.stamp)
-        if stamp <= 0 or (self.scan is not None and stamp <= self.scan.stamp):
+        latest = None if self.scan is None else self.scan.stamp
+        if stamp <= 0 or not is_newer_stamp(stamp, latest, self.ros_now()):
             return
         pose = self.nearest_pose(stamp)
         points = None

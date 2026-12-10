@@ -18,7 +18,7 @@ from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
-from .watchdog import LaneSample, lane_stop_reason
+from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason, usable_orientation
 
 
 FRAME_MAX_AGE_NS = 400_000_000
@@ -72,13 +72,13 @@ class StartBrakeNode(Node):
 
     def on_odom(self, msg):
         position, rotation = msg.pose.pose.position, msg.pose.pose.orientation
-        if not all(math.isfinite(v) for v in (
-            position.x, position.y, rotation.x, rotation.y, rotation.z, rotation.w,
-        )):
+        if not (math.isfinite(position.x) and math.isfinite(position.y)
+                and usable_orientation(rotation)):
             self.odometry.clear()
             return
         stamp = stamp_ns(msg.header.stamp)
-        if self.odometry and stamp <= self.odometry[-1].stamp_ns:
+        latest = self.odometry[-1].stamp_ns if self.odometry else None
+        if not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         yaw = math.atan2(
             2 * (rotation.w * rotation.z + rotation.x * rotation.y),
@@ -96,7 +96,8 @@ class StartBrakeNode(Node):
         if self.mission.state not in ("waiting_green", "accelerating", "braking"):
             return
         stamp = stamp_ns(msg.header.stamp)
-        if self.frame is not None and stamp <= self.frame.stamp_ns:
+        latest = None if self.frame is None else self.frame.stamp_ns
+        if not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         received = self.steady.now().nanoseconds
         try:

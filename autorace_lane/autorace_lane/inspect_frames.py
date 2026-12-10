@@ -9,6 +9,17 @@ import yaml
 from .detector import DetectorConfig, detect, overlay
 
 
+# lane_detector node parameters that are not detector settings.
+NODE_ONLY_PARAMETERS = {"image_topic", "imu_topic", "use_sim_time"}
+
+
+def detector_config(params):
+    """Build detector settings from the lane_detector ROS parameter mapping."""
+    return DetectorConfig(**{
+        key: value for key, value in params.items() if key not in NODE_ONLY_PARAMETERS
+    })
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("frames", type=Path, help="Directory containing input PNG files")
@@ -26,7 +37,7 @@ def main():
     if args.params_file:
         with args.params_file.open() as stream:
             params = yaml.safe_load(stream)["lane_detector"]["ros__parameters"]
-        config = DetectorConfig(**{key: value for key, value in params.items() if key != "image_topic"})
+        config = detector_config(params)
 
     args.output.mkdir(parents=True, exist_ok=True)
     for path in frames:

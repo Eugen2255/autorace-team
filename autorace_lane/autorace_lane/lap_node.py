@@ -22,7 +22,7 @@ from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied
 from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
 from .section_sensors import SectionSensors, stamp_ns
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
-from .watchdog import LaneSample, lane_stop_reason
+from .watchdog import LaneSample, is_newer_stamp, lane_stop_reason
 
 
 def section_pose(pose, origin):
@@ -76,7 +76,8 @@ class LapController(Node):
 
     def on_center(self, msg):
         stamp = stamp_ns(msg.header.stamp)
-        if self.lane_sample is not None and stamp <= self.lane_sample.stamp_ns:
+        latest = None if self.lane_sample is None else self.lane_sample.stamp_ns
+        if not is_newer_stamp(stamp, latest, self.get_clock().now().nanoseconds):
             return
         valid = 0 <= msg.point.x <= 1 and 0 <= msg.point.y <= 1
         self.lane_center = msg.point.x if valid else None
