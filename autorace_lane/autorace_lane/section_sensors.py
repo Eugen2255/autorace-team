@@ -15,6 +15,11 @@ from .roadworks import laser_points, to_local
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
+CAMERA_MAX_AGE_NS = 400_000_000
+SCAN_MAX_AGE_NS = 400_000_000
+ODOMETRY_MAX_AGE_NS = 300_000_000
+
+
 def stamp_ns(stamp):
     return stamp.sec * 10**9 + stamp.nanosec
 
@@ -173,17 +178,18 @@ class SectionSensors:
         self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, points)
 
     def readiness(self, now, wall):
-        reason = lane_stop_reason(self.frame, now, wall, 400_000_000, 700_000_000)
+        reason = lane_stop_reason(self.frame, now, wall, CAMERA_MAX_AGE_NS, 700_000_000)
         if reason:
             return reason
         if self.scan is None or self.scan.points is None:
             return "scan_unavailable"
-        if not (0 <= now - self.scan.stamp <= 400_000_000
+        if not (0 <= now - self.scan.stamp <= SCAN_MAX_AGE_NS
                 and wall - self.scan.received <= 550_000_000):
             return "stale_scan"
         if not self.odometry:
             return "odometry_unavailable"
         pose = self.odometry[-1]
-        if not (0 <= now - pose.stamp <= 300_000_000 and wall - pose.received <= 500_000_000):
+        if not (0 <= now - pose.stamp <= ODOMETRY_MAX_AGE_NS
+                and wall - pose.received <= 500_000_000):
             return "stale_odometry"
         return None

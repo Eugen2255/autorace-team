@@ -1,5 +1,12 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from rclpy.time import Time
+
 from autorace_lane.cmd_session import (
-    GUIDED, RETRY_NS, SILENCE_NS, STATUS_GRACE_NS, CommandSession,
+    CALL_TIMEOUT_NS, GUIDED, RETRY_NS, SILENCE_NS, STATUS_GRACE_NS, CommandSession,
+    CommandSessionNode,
 )
 
 
@@ -62,5 +69,65 @@ def test_stop_by_the_autopilot_is_not_overridden():
 
 def test_guided_status_keeps_the_session():
     session = started()
-    assert not session.on_status(GUIDED, 10 * MS + 2 * STATUS_GRACE_NS)
-    assert session.on_command(.1, 0., 2_000 * MS) == "forward"
+    status_at = 10 * MS + 2 * STATUS_GRACE_NS
+    for received in range(100 * MS, status_at, 100 * MS):
+        assert session.on_command(.1, 0., received) == "forward"
+    assert not session.on_status(GUIDED, status_at)
+    assert session.on_command(.1, 0., status_at + 10 * MS) == "forward"
+
+
+@pytest.fixture
+def enabling_node():
+    node = CommandSessionNode.__new__(CommandSessionNode)
+    node.session = CommandSession()
+    node.attempt = 1
+    node.enable_started_ns = 0
+    node.now = Mock(return_value=100 * MS)
+    node.request_enable = Mock()
+    node.publisher = Mock()
+    node.get_logger = Mock()
+    node.get_clock = Mock(return_value=SimpleNamespace(now=lambda: Time(seconds=2)))
+    assert node.session.on_command(.1, 0., 0) == "enable"
+    return node
+
+
+def test_late_guided_answer_after_stop_cannot_request_control(enabling_node):
+    assert enabling_node.session.on_command(0., 0., 50 * MS) == "forward"
+    future = Mock()
+    future.result.return_value = SimpleNamespace(status=True)
+
+    enabling_node.after_mode(enabling_node.attempt, future)
+
+    enabling_node.request_enable.assert_not_called()
+    assert enabling_node.session.state == "idle"
+
+
+@pytest.mark.parametrize("timed_out", [False, True], ids=["silent_stream", "service_timeout"])
+def test_expired_guided_answer_cannot_request_control(enabling_node, timed_out):
+    if timed_out:
+        for received in range(100 * MS, CALL_TIMEOUT_NS + 1, 100 * MS):
+            assert enabling_node.session.on_command(.1, 0., received) == "drop"
+        enabling_node.now.return_value = CALL_TIMEOUT_NS + 1
+    else:
+        enabling_node.now.return_value = SILENCE_NS + 1
+    future = Mock()
+    future.result.return_value = SimpleNamespace(status=True)
+
+    enabling_node.after_mode(enabling_node.attempt, future)
+
+    enabling_node.request_enable.assert_not_called()
+    assert enabling_node.session.state == "idle"
+
+
+def test_late_control_success_after_stop_sends_a_fresh_zero(enabling_node):
+    assert enabling_node.session.on_command(0., 0., 50 * MS) == "forward"
+    future = Mock()
+    future.result.return_value = SimpleNamespace(success=True, message="")
+
+    enabling_node.after_enable(enabling_node.attempt, future)
+
+    enabling_node.publisher.publish.assert_called_once()
+    stop, = enabling_node.publisher.publish.call_args.args
+    assert (stop.twist.linear.x, stop.twist.angular.z) == (0., 0.)
+    assert stop.header.stamp.sec == 2
+    assert enabling_node.session.state == "idle"

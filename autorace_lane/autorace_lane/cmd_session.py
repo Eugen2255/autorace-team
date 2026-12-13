@@ -4,8 +4,8 @@ robocar_runtime ends its control session on a zero TwistStamped and when /cmd_ve
 stays silent for 0.3 s; the next motion needs Guided (mode 15) and a new
 /robocar/enable_control. The team's controllers publish zero whenever they wait
 (traffic light, braking zone, parking, barrier, safety stops), so this node sits
-between them and /cmd_vel. It forwards every command and, before the first
-non-zero command after a stop, switches to Guided and enables control again.
+between them and /cmd_vel. It forwards stops immediately and, before forwarding
+motion after a stop, switches to Guided and enables control again.
 
 If the autopilot leaves Guided while a session is active (an operator stop, a
 runtime safety Hold), the node does not re-enable control until the controller
@@ -36,39 +36,40 @@ class CommandSession:
     def __init__(self):
         self.state = "idle"  # idle, enabling or active
         self.blocked = False  # the runtime stopped on its own: wait for a commanded stop
-        self.last_forward_ns = self.active_since_ns = None
+        self.last_motion_ns = self.active_since_ns = None
         self.next_attempt_ns = 0
 
     def on_command(self, linear, angular, now_ns):
         """Return "forward", "enable" (enable first, drop this command) or "drop"."""
         if abs(linear) <= MOVE_EPS and abs(angular) <= MOVE_EPS:
             self.blocked = False
-            if self.state == "active":
-                self.state = "idle"  # the forwarded zero ends the runtime session
+            self.state = "idle"
             return "forward"
         if self.blocked:
             return "drop"
-        if self.state == "active":
-            self.last_forward_ns = now_ns
-            return "forward"
-        if self.state == "idle" and now_ns >= self.next_attempt_ns:
+        self.on_tick(now_ns)
+        if self.state != "idle":
+            self.last_motion_ns = now_ns
+            return "forward" if self.state == "active" else "drop"
+        if now_ns >= self.next_attempt_ns:
             self.state = "enabling"
+            self.last_motion_ns = now_ns
             return "enable"
         return "drop"
 
     def on_enabled(self, ok, now_ns):
-        if self.state != "enabling":
+        if self.state != "enabling" or self.on_tick(now_ns):
             return
         if ok:
             self.state = "active"
-            self.active_since_ns = self.last_forward_ns = now_ns
+            self.active_since_ns = now_ns
         else:
             self.state = "idle"
             self.next_attempt_ns = now_ns + RETRY_NS
 
     def on_tick(self, now_ns):
-        """Return True when the runtime watchdog has ended a session gone silent."""
-        if self.state == "active" and now_ns - self.last_forward_ns > SILENCE_NS:
+        """End an active or pending session when the command stream goes silent."""
+        if self.state != "idle" and now_ns - self.last_motion_ns > SILENCE_NS:
             self.state = "idle"
             return True
         return False
@@ -133,48 +134,73 @@ class CommandSessionNode(Node):
         if self.mode_client is None:
             self.request_enable(attempt)
         elif not self.mode_client.service_is_ready():
-            self.finish(attempt, False, "mode service is not available")
+            self.finish(False, "mode service is not available")
         else:
             self.mode_client.call_async(self.mode_request).add_done_callback(
                 lambda future: self.after_mode(attempt, future))
 
     def after_mode(self, attempt, future):
-        result = future.result()
+        if not self.is_current_attempt(attempt, self.now()):
+            return
+        try:
+            result = future.result()
+        except Exception as error:
+            self.finish(False, f"switch to Guided failed: {error}")
+            return
         if result is None or not result.status:
-            self.finish(attempt, False, "switch to Guided was refused")
+            self.finish(False, "switch to Guided was refused")
         else:
             self.request_enable(attempt)
 
     def request_enable(self, attempt):
         if not self.enable_client.service_is_ready():
-            self.finish(attempt, False, "enable_control service is not available")
+            self.finish(False, "enable_control service is not available")
             return
         self.enable_client.call_async(SetBool.Request(data=True)).add_done_callback(
             lambda future: self.after_enable(attempt, future))
 
     def after_enable(self, attempt, future):
-        result = future.result()
-        if result is None:
-            self.finish(attempt, False, "enable_control did not answer")
-        else:
-            self.finish(attempt, result.success, result.message or "enable_control refused")
+        current = self.is_current_attempt(attempt, self.now())
+        try:
+            result = future.result()
+        except Exception as error:
+            if current:
+                self.finish(False, f"enable_control failed: {error}")
+            return
+        ok = result is not None and result.success
+        if current:
+            detail = "enable_control did not answer" if result is None else result.message
+            self.finish(ok, detail or "enable_control refused")
+        if ok and self.session.state != "active":
+            # The runtime may have accepted the request after our previous zero.
+            stop = TwistStamped()
+            stop.header.stamp = self.get_clock().now().to_msg()
+            self.publisher.publish(stop)
 
-    def finish(self, attempt, ok, detail):
+    def is_current_attempt(self, attempt, now):
         if attempt != self.attempt or self.session.state != "enabling":
-            return  # a late answer to an attempt that already timed out
+            return False
+        if self.session.on_tick(now):
+            return False
+        if now - self.enable_started_ns > CALL_TIMEOUT_NS:
+            self.finish(False, "no answer within 2 s")
+            return False
+        return True
+
+    def finish(self, ok, detail):
         self.session.on_enabled(ok, self.now())
-        if ok:
+        if self.session.state == "active":
             self.get_logger().info("Control session enabled")
-        else:
+        elif not ok:
             self.get_logger().warning(f"Could not enable control: {detail}",
                                       throttle_duration_sec=2.0)
 
     def on_tick(self):
         now = self.now()
-        if (self.session.state == "enabling"
-                and now - self.enable_started_ns > CALL_TIMEOUT_NS):
-            self.finish(self.attempt, False, "no answer within 2 s")
-        self.session.on_tick(now)
+        if self.session.state == "enabling":
+            self.is_current_attempt(self.attempt, now)
+        else:
+            self.session.on_tick(now)
 
     def on_status(self, msg):
         if self.session.on_status(msg.mode, self.now()):
