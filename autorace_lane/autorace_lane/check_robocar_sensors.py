@@ -8,30 +8,36 @@ import time
 
 import rclpy
 from nav_msgs.msg import Odometry
+from rclpy.executors import ExternalShutdownException
+from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from sensor_msgs.msg import Image, Imu, LaserScan
+from tf2_ros import Buffer, TransformListener
 
-from .section_sensors import stamp_ns
-
-
-def vector_valid(*values):
-    return all(math.isfinite(value) for value in values)
+from .section_sensors import CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, stamp_ns
+from .watchdog import usable_orientation
 
 
-def orientation_valid(orientation):
-    values = (orientation.x, orientation.y, orientation.z, orientation.w)
-    return vector_valid(*values) and .8 <= sum(value*value for value in values) <= 1.2
+COMMAND_TOPIC = "/cmd_vel"
+COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
 
 
 def camera(msg):
     details = {"size": [msg.width, msg.height], "encoding": msg.encoding}
-    return bool(msg.width and msg.height and msg.data and msg.encoding), details
+    valid = (bool(msg.width and msg.height and msg.step and msg.encoding)
+             and len(msg.data) == msg.height * msg.step)
+    return valid, details
 
 
 def scan(msg):
-    details = {"rays": len(msg.ranges), "range_bounds_m": [msg.range_min, msg.range_max]}
-    valid = (len(msg.ranges) > 3 and vector_valid(msg.angle_min, msg.angle_increment)
-             and msg.angle_increment != 0 and 0 <= msg.range_min < msg.range_max)
+    bounds = [value if math.isfinite(value) else None for value in (msg.range_min, msg.range_max)]
+    details = {"rays": len(msg.ranges), "range_bounds_m": bounds}
+    valid = (len(msg.ranges) > 3 and math.isfinite(msg.angle_min)
+             and math.isfinite(msg.angle_increment) and msg.angle_increment != 0
+             and None not in bounds and 0 <= msg.range_min < msg.range_max
+             and any(value == math.inf or msg.range_min <= value <= msg.range_max
+                     for value in msg.ranges))
     return valid, details
 
 
@@ -39,23 +45,25 @@ def odometry(msg):
     p = msg.pose.pose.position
     q = msg.pose.pose.orientation
     details = {"child_frame": msg.child_frame_id}
-    return vector_valid(p.x, p.y, p.z) and orientation_valid(q), details
+    return all(math.isfinite(value) for value in (p.x, p.y, p.z)) and usable_orientation(q), details
 
 
 def imu(msg):
-    measured_heading = msg.orientation_covariance[0] >= 0 and orientation_valid(msg.orientation)
+    measured_heading = msg.orientation_covariance[0] >= 0 and usable_orientation(msg.orientation)
     return measured_heading, {"orientation_available": measured_heading}
 
 
 class SensorCheck:
-    def __init__(self):
+    def __init__(self, max_age_ns):
+        self.max_age_ns = max_age_ns
         self.count = self.bad = self.reordered = 0
+        self.stale = self.future = 0
         self.first = self.last = None
         self.details = {}
 
-    def receive(self, msg, inspect):
+    def receive(self, msg, inspect, now_ns):
         stamp = stamp_ns(msg.header.stamp)
-        if stamp == self.last:
+        if now_ns <= 0 or stamp == self.last:
             return
         valid, detail = inspect(msg)
         self.details = {"frame": msg.header.frame_id, **detail}
@@ -63,17 +71,39 @@ class SensorCheck:
             self.reordered += 1
         if stamp <= 0 or not valid or not msg.header.frame_id:
             self.bad += 1
+        elif stamp > now_ns:
+            self.future += 1
+        elif now_ns - stamp > self.max_age_ns:
+            self.stale += 1
         if self.first is None:
             self.first = stamp
         self.last = stamp
         self.count += 1
 
-    def summary(self):
+    def summary(self, now_ns):
         dt = 0. if self.first is None else (self.last - self.first) / 1e9
         rate = (self.count-1) / dt if dt > 0 else 0.
-        return {"pass": self.count >= 3 and dt > 0 and not self.bad and not self.reordered,
+        age = None if self.last is None else now_ns - self.last
+        fresh = age is not None and 0 <= age <= self.max_age_ns
+        return {"pass": self.count >= 3 and dt > 0 and fresh
+                and not (self.bad or self.reordered or self.stale or self.future),
                 "messages": self.count, "rate_hz": round(rate, 2), "invalid": self.bad,
-                "out_of_order": self.reordered, **self.details}
+                "out_of_order": self.reordered, "stale": self.stale, "future": self.future,
+                "latest_age_ms": None if age is None else round(age / 1e6, 2), **self.details}
+
+
+def command_path(publishers, subscriptions):
+    def describe(endpoints):
+        return sorted(f"{entry.node_namespace.rstrip('/')}/{entry.node_name}"
+                      for entry in endpoints)
+
+    receivers = [entry for entry in subscriptions if entry.topic_type == COMMAND_TYPE]
+    return {
+        "pass": bool(receivers) and len(publishers) <= 1
+        and all(entry.topic_type == COMMAND_TYPE for entry in publishers),
+        "publishers": describe(publishers),
+        "twist_stamped_subscribers": describe(receivers),
+    }
 
 
 def main():
@@ -83,6 +113,9 @@ def main():
     parser.add_argument("--image-topic", default="/camera/image_raw")
     parser.add_argument("--imu-topic", default="/imu",
                         help="The real robocar publishes /ap/imu/experimental/data")
+    parser.add_argument("--odom-heading", action="store_true",
+                        help="Use odometry only, matching use_imu_heading:=false")
+    parser.add_argument("--use-sim-time", action="store_true", help="Read the ROS clock from /clock")
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error("--seconds must be positive and finite")
@@ -91,35 +124,56 @@ def main():
         parser.error(f"ROS_DOMAIN_ID={domain}, expected {args.domain}")
 
     rclpy.init(args=[])
-    node = rclpy.create_node("robocar_sensor_check")
-    checks = {}
+    node = rclpy.create_node("robocar_sensor_check", parameter_overrides=[
+        Parameter("use_sim_time", value=args.use_sim_time),
+    ])
+    tf = Buffer()
+    listener = TransformListener(tf, node)
     try:
-        for topic, message, inspect in (
-            (args.image_topic, Image, camera), ("/scan", LaserScan, scan),
-            ("/odom", Odometry, odometry), (args.imu_topic, Imu, imu),
-        ):
-            check = SensorCheck()
-            checks[topic] = check
+        specs = [
+            (args.image_topic, Image, camera, CAMERA_MAX_AGE_NS),
+            ("/scan", LaserScan, scan, SCAN_MAX_AGE_NS),
+            ("/odom", Odometry, odometry, ODOMETRY_MAX_AGE_NS),
+        ]
+        if not args.odom_heading:
+            specs.append((args.imu_topic, Imu, imu, ODOMETRY_MAX_AGE_NS))
+        checks = {}
+        for topic, message, inspect, max_age_ns in specs:
+            resolved = node.resolve_topic_name(topic)
+            if resolved in checks:
+                parser.error(f"multiple sensor types were assigned to {resolved}")
+            check = checks[resolved] = SensorCheck(max_age_ns)
             node.create_subscription(message, topic,
-                                     lambda msg, sample=check, fn=inspect: sample.receive(msg, fn),
+                                     lambda msg, *, sample=check, fn=inspect: sample.receive(
+                                         msg, fn, node.get_clock().now().nanoseconds),
                                      qos_profile_sensor_data)
         deadline = time.monotonic() + args.seconds
-        while time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=.1)
-        endpoints = node.get_publishers_info_by_topic("/cmd_vel")
-        observed = {topic: check.summary() for topic, check in checks.items()}
+        while (remaining := deadline - time.monotonic()) > 0:
+            rclpy.spin_once(node, timeout_sec=min(.1, remaining))
+        now_ns = node.get_clock().now().nanoseconds
+        observed = {topic: check.summary(now_ns) for topic, check in checks.items()}
+        scan_frame = observed["/scan"].get("frame")
+        tf_ok = bool(scan_frame) and tf.can_transform("base_link", scan_frame, Time())
+        command = command_path(node.get_publishers_info_by_topic(COMMAND_TOPIC),
+                               node.get_subscriptions_info_by_topic(COMMAND_TOPIC))
+        ready = all(info["pass"] for info in observed.values()) and tf_ok and command["pass"]
         report = {
+            "pass": ready,
             "domain": domain,
+            "clock": "simulation" if args.use_sim_time else "system",
             "sensors": observed,
-            "command_publishers": sorted(
-                f"{entry.node_namespace.rstrip('/')}/{entry.node_name}" for entry in endpoints
-            ),
+            "lidar_tf": {"pass": tf_ok, "target_frame": "base_link", "source_frame": scan_frame},
+            "command_path": command,
+            "command_publishers": command["publishers"],
         }
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if all(info["pass"] for info in observed.values()) else 1
+        print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        return 0 if ready else 1
+    except (KeyboardInterrupt, ExternalShutdownException):
+        return 130
     finally:
+        listener.unregister()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
