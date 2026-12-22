@@ -6,6 +6,7 @@ import math
 import os
 import time
 
+import numpy as np
 import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
@@ -15,12 +16,18 @@ from rclpy.time import Time
 from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformListener
 
-from .section_sensors import CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, stamp_ns
+from .roadworks import laser_points
+from .scan_guard import longest_blind_arc
+from .section_sensors import (
+    CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, imu_heading, stamp_ns,
+)
 from .watchdog import usable_orientation
 
 
 COMMAND_TOPIC = "/cmd_vel"
 COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
+# Tools that only listen: a bag recorder and "ros2 topic echo/hz" never move the robot.
+PASSIVE_NODES = ("rosbag2_recorder", "_ros2cli")
 
 
 def camera(msg):
@@ -31,14 +38,14 @@ def camera(msg):
 
 
 def scan(msg):
+    """Accept only a scan that the lap controller would drive on."""
     bounds = [value if math.isfinite(value) else None for value in (msg.range_min, msg.range_max)]
-    details = {"rays": len(msg.ranges), "range_bounds_m": bounds}
-    valid = (len(msg.ranges) > 3 and math.isfinite(msg.angle_min)
-             and math.isfinite(msg.angle_increment) and msg.angle_increment != 0
-             and None not in bounds and 0 <= msg.range_min < msg.range_max
-             and any(value == math.inf or msg.range_min <= value <= msg.range_max
-                     for value in msg.ranges))
-    return valid, details
+    ranges = np.asarray(msg.ranges)
+    blind = ~(np.isposinf(ranges) | ((ranges >= msg.range_min) & (ranges <= msg.range_max)))
+    arc = longest_blind_arc(blind, msg.angle_increment)
+    details = {"rays": len(ranges), "range_bounds_m": bounds, "blind_rays": int(blind.sum()),
+               "widest_blind_arc_deg": round(math.degrees(arc), 1) if math.isfinite(arc) else None}
+    return len(ranges) > 3 and laser_points(msg, 0., 0., 0.) is not None, details
 
 
 def odometry(msg):
@@ -49,7 +56,7 @@ def odometry(msg):
 
 
 def imu(msg):
-    measured_heading = msg.orientation_covariance[0] >= 0 and usable_orientation(msg.orientation)
+    measured_heading = imu_heading(msg) is not None
     return measured_heading, {"orientation_available": measured_heading}
 
 
@@ -97,7 +104,8 @@ def command_path(publishers, subscriptions):
         return sorted(f"{entry.node_namespace.rstrip('/')}/{entry.node_name}"
                       for entry in endpoints)
 
-    receivers = [entry for entry in subscriptions if entry.topic_type == COMMAND_TYPE]
+    receivers = [entry for entry in subscriptions if entry.topic_type == COMMAND_TYPE
+                 and not entry.node_name.startswith(PASSIVE_NODES)]
     return {
         "pass": bool(receivers) and len(publishers) <= 1
         and all(entry.topic_type == COMMAND_TYPE for entry in publishers),

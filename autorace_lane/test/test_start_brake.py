@@ -94,3 +94,16 @@ def test_clock_reset_disarms_running_mission():
     mission.invalidate()
     assert mission.command_speed(0, .1, True) == 0
     assert mission.state == "time_reset"
+
+
+def test_obstacle_on_the_line_needs_a_new_green():
+    mission = StartBrake(CONFIG)
+    mission.state = "accelerating"
+    mission.speed = .24
+    mission.hold(0.)
+    assert (mission.state, mission.speed) == ("waiting_green", 0.)
+    assert not mission.start_if_green()
+    mission.state = "accelerating"
+    mission.hold(.50)  # already on the course: go on, but accelerate from rest
+    assert mission.state == "accelerating"
+    assert mission.command_speed(.50, .1, True) == pytest.approx(.032)

@@ -1,7 +1,7 @@
 """Timestamped camera, lidar and odometry observations for section controllers."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -26,6 +26,19 @@ def stamp_ns(stamp):
 
 def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
+
+
+def imu_heading(msg):
+    """Yaw of an IMU message, or None when it carries no usable orientation.
+
+    Stock ArduPilot labels its IMU message base_link_ned and stores the quaternion as
+    w, x, y, z in the fields x, y, z, w. yaw_of() reads 0 from it at any heading, so
+    such a message must not steer the robot.
+    """
+    if (msg.orientation_covariance[0] < 0 or msg.header.frame_id.endswith("_ned")
+            or not usable_orientation(msg.orientation)):
+        return None
+    return yaw_of(msg.orientation)
 
 
 @dataclass(frozen=True)
@@ -56,6 +69,35 @@ MAX_WHEEL_GAP_S = .50
 WHEEL_JUMP_MARGIN_M = .02
 
 
+def is_jump(last, raw):
+    step = math.hypot(raw.x - last.x, raw.y - last.y)
+    elapsed = min(max((raw.stamp - last.stamp) / 1e9, 0.), MAX_WHEEL_GAP_S)
+    return step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
+
+
+class AnchoredOdometry:
+    """Follow /odom with its own heading; after a jump, go on from the pose before it."""
+
+    def __init__(self):
+        self.raw = self.fused = self.anchor = None
+        self.jumps = 0
+
+    def update(self, raw):
+        if self.raw is None:
+            self.anchor = raw, raw
+        elif is_jump(self.raw, raw):
+            self.jumps += 1
+            self.anchor = raw, self.fused
+        source, start = self.anchor
+        x, y, yaw = raw.relative_to(source)
+        cosine, sine = math.cos(start.yaw), math.sin(start.yaw)
+        self.raw = raw
+        self.fused = PlanarPose(
+            raw.stamp, raw.received, start.x + cosine*x - sine*y, start.y + sine*x + cosine*y,
+            math.remainder(start.yaw + yaw, math.tau))
+        return self.fused
+
+
 class HeadingOdometry:
     """Integrate signed wheel travel along the independently measured IMU heading."""
 
@@ -66,7 +108,7 @@ class HeadingOdometry:
     def update(self, raw, heading):
         if self.raw is None:
             x, y = raw.x, raw.y
-        elif self.is_jump(raw):
+        elif is_jump(self.raw, raw):
             self.jumps += 1
             x, y = self.fused.x, self.fused.y
         else:
@@ -79,11 +121,6 @@ class HeadingOdometry:
         self.raw = raw
         self.fused = PlanarPose(raw.stamp, raw.received, x, y, heading)
         return self.fused
-
-    def is_jump(self, raw):
-        step = math.hypot(raw.x - self.raw.x, raw.y - self.raw.y)
-        elapsed = min(max((raw.stamp - self.raw.stamp) / 1e9, 0.), MAX_WHEEL_GAP_S)
-        return step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
 
 
 class SectionSensors:
@@ -107,7 +144,7 @@ class SectionSensors:
         self.camera = self.frame = self.scan = None
         self.odometry.clear()
         self.imu.clear()
-        self.heading_odometry = HeadingOdometry()
+        self.track = HeadingOdometry() if self.use_imu_heading else AnchoredOdometry()
 
     def ros_now(self):
         return self.clock.now().nanoseconds
@@ -117,17 +154,25 @@ class SectionSensors:
         latest = None if self.frame is None else self.frame.stamp_ns
         if not is_late_stamp(stamp, latest, self.ros_now()):
             self.camera = msg
-            self.frame = LaneSample(stamp, self.steady.now().nanoseconds,
-                                    msg.width > 0 and msg.height > 0 and bool(msg.data))
+            complete = (msg.width > 0 and msg.height > 0 and msg.step > 0
+                        and len(msg.data) == msg.height * msg.step)
+            self.frame = LaneSample(stamp, self.steady.now().nanoseconds, complete)
+
+    def reject_frame(self):
+        """Mark the current frame unreadable: the robot waits for the next good one."""
+        self.frame = replace(self.frame, valid=False)
 
     def on_imu(self, msg):
         stamp = stamp_ns(msg.header.stamp)
-        q = msg.orientation
-        if stamp <= 0 or msg.orientation_covariance[0] < 0 or not usable_orientation(q):
+        heading = imu_heading(msg)
+        if stamp <= 0 or heading is None:
             self.imu.clear()
+            self.logger.warning(
+                f"IMU in frame {msg.header.frame_id!r} gives no usable heading; "
+                "use_imu_heading:=false takes it from /odom", throttle_duration_sec=5.0)
             return
         if not is_late_stamp(stamp, self.imu[-1][0] if self.imu else None, self.ros_now()):
-            self.imu.append((stamp, yaw_of(q)))
+            self.imu.append((stamp, heading))
 
     def on_odom(self, msg):
         stamp = stamp_ns(msg.header.stamp)
@@ -140,17 +185,19 @@ class SectionSensors:
             self.odometry.clear()
             return
         pose = PlanarPose(stamp, self.steady.now().nanoseconds, p.x, p.y, yaw_of(q))
+        jumps = self.track.jumps
         if self.use_imu_heading:
             if not self.imu:
                 return
             imu_stamp, heading = min(self.imu, key=lambda value: abs(value[0] - stamp))
             if abs(imu_stamp - stamp) > 120_000_000:
                 return
-            jumps = self.heading_odometry.jumps
-            pose = self.heading_odometry.update(pose, heading)
-            if self.heading_odometry.jumps != jumps:
-                self.logger.warning(
-                    f"Wheel odometry jumped to ({p.x:.3f}, {p.y:.3f}); keeping the fused pose")
+            pose = self.track.update(pose, heading)
+        else:
+            pose = self.track.update(pose)
+        if self.track.jumps != jumps:
+            self.logger.warning(
+                f"Wheel odometry jumped to ({p.x:.3f}, {p.y:.3f}); keeping the fused pose")
         self.odometry.append(pose)
 
     def nearest_pose(self, stamp):

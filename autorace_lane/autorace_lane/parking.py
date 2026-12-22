@@ -159,6 +159,15 @@ class Parking:
         return linear, angular
 
     def command(self, pose, now_ns):
+        stage = self.stage
+        command = self.stage_command(pose, now_ns)
+        if self.stage != stage and self.stage not in ("selecting", "parked", "finished"):
+            # The next stage moves at once: a zero between them would end the robot's
+            # control session for nothing.
+            return self.stage_command(pose, now_ns)
+        return command
+
+    def stage_command(self, pose, now_ns):
         x, y, yaw = pose
         c = self.config
         if self.stage == "survey_turn":

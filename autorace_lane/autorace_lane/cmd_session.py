@@ -10,7 +10,12 @@ motion after a stop, switches to Guided and enables control again.
 If the autopilot leaves Guided while a session is active (an operator stop, a
 runtime safety Hold), the node does not re-enable control until the controller
 itself commands a stop. A hardware Safety stop or Disarm is never overridden.
+
+After a silent stream the runtime itself switches to Hold, so an operator's Hold cannot
+be told apart then. Stop a run with enabled:=false, Safety or Disarm, not with Hold.
 """
+
+import math
 
 from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import TwistStamped
@@ -28,6 +33,17 @@ SILENCE_NS = 250_000_000  # the runtime watchdog ends a silent session after 0.3
 STATUS_GRACE_NS = 1_000_000_000  # /ap/status is slow; ignore it right after enabling
 RETRY_NS = 500_000_000
 CALL_TIMEOUT_NS = 2_000_000_000
+MAX_COMMAND_AGE_NS = 300_000_000
+
+
+def is_stop(linear, angular):
+    return abs(linear) <= MOVE_EPS and abs(angular) <= MOVE_EPS
+
+
+def usable_command(linear, angular, age_ns):
+    """A stop always passes; motion needs finite speeds and a current stamp."""
+    return is_stop(linear, angular) or (
+        math.isfinite(linear) and math.isfinite(angular) and abs(age_ns) <= MAX_COMMAND_AGE_NS)
 
 
 class CommandSession:
@@ -41,7 +57,7 @@ class CommandSession:
 
     def on_command(self, linear, angular, now_ns):
         """Return "forward", "enable" (enable first, drop this command) or "drop"."""
-        if abs(linear) <= MOVE_EPS and abs(angular) <= MOVE_EPS:
+        if is_stop(linear, angular):
             self.blocked = False
             self.state = "idle"
             return "forward"
@@ -122,7 +138,15 @@ class CommandSessionNode(Node):
         return self.steady.now().nanoseconds
 
     def on_command(self, msg):
-        action = self.session.on_command(msg.twist.linear.x, msg.twist.angular.z, self.now())
+        linear, angular = msg.twist.linear.x, msg.twist.angular.z
+        stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        age = self.get_clock().now().nanoseconds - stamp
+        if not usable_command(linear, angular, age):
+            self.get_logger().warning(
+                f"Dropped a motion command: linear {linear}, angular {angular}, "
+                f"age {age / 1e9:.2f} s", throttle_duration_sec=2.0)
+            return
+        action = self.session.on_command(linear, angular, self.now())
         if action == "forward":
             self.publisher.publish(msg)
         elif action == "enable":
@@ -171,8 +195,9 @@ class CommandSessionNode(Node):
         if current:
             detail = "enable_control did not answer" if result is None else result.message
             self.finish(ok, detail or "enable_control refused")
-        if ok and self.session.state != "active":
-            # The runtime may have accepted the request after our previous zero.
+        if ok and self.session.state == "idle":
+            # The runtime may have accepted the request after our previous zero. While a
+            # newer attempt is pending, this zero would close the session it has opened.
             stop = TwistStamped()
             stop.header.stamp = self.get_clock().now().to_msg()
             self.publisher.publish(stop)

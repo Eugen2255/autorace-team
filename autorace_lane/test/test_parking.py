@@ -99,6 +99,30 @@ def test_enters_forwards_holds_then_reverses():
     assert parking.command((cx, 0., 0.), start + 5_000_000_000)[0] > 0
 
 
+def test_only_real_stops_command_zero():
+    parking = Parking(CONFIG)
+    cx = CONFIG.cells[0]
+    assert parking.command((0., 0., .65), 1) == (0., 0.)  # looks at both cells
+    for _ in range(3):
+        parking.observe(1, 1)
+    for pose, stage in (
+        ((0., 0., 0.), "approach_cell"),
+        ((cx, 0., 0.), "turn_into_cell"),
+        ((cx, 0., np.pi / 2), "entering"),
+    ):
+        assert any(parking.command(pose, 2))
+        assert parking.stage == stage
+    held = (cx, CONFIG.parked_y_m, np.pi / 2)
+    assert parking.command(held, 3) == (0., 0.)
+    assert parking.stage == "parked"
+    parking.stage = "reversing"
+    for pose, stage in (((cx, 0., np.pi / 2), "align_exit"), ((cx, 0., 0.), "returning")):
+        assert any(parking.command(pose, 4))
+        assert parking.stage == stage
+    assert parking.command((CONFIG.finish_x_m, 0., 0.), 5) == (0., 0.)
+    assert parking.stage == "finished"
+
+
 def test_wheel_travel_follows_measured_imu_heading():
     from autorace_lane.section_sensors import HeadingOdometry, PlanarPose
 

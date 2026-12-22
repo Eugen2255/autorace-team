@@ -1,9 +1,14 @@
+import importlib.util
+import math
+from pathlib import Path
 from types import SimpleNamespace
 
-from sensor_msgs.msg import Image, LaserScan
+from launch.actions import DeclareLaunchArgument, ExecuteProcess
+import pytest
+from sensor_msgs.msg import Image, Imu, LaserScan
 
 from autorace_lane.check_robocar_sensors import (
-    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SensorCheck, camera, command_path, scan,
+    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SensorCheck, camera, command_path, imu, scan,
 )
 
 
@@ -53,6 +58,49 @@ def test_lidar_distinguishes_no_hits_from_invalid_readings():
     assert not scan(msg)[0]
 
 
+@pytest.mark.parametrize("no_return, passes", [(math.inf, True), (math.nan, False)])
+def test_lidar_check_refuses_what_the_controller_refuses(no_return, passes):
+    # 12 deg without a return: inf from Gazebo and RPLIDAR, NaN from the STL-19P driver.
+    rays = 360
+    msg = LaserScan(angle_increment=2 * math.pi / rays, range_min=.02, range_max=12.,
+                    ranges=[no_return if i < 12 else 1.5 for i in range(rays)])
+    valid, details = scan(msg)
+    assert valid is passes
+    assert details["widest_blind_arc_deg"] == (0. if passes else 12.)
+
+
+def test_autopilot_ned_imu_does_not_pass_as_a_heading():
+    msg = Imu()
+    msg.header.frame_id = "base_link"
+    assert imu(msg)[0]
+    msg.header.frame_id = "base_link_ned"
+    assert not imu(msg)[0]
+
+
+def recorded_command(monkeypatch, distro):
+    monkeypatch.setenv("ROS_DISTRO", distro)
+    path = Path(__file__).resolve().parents[1] / "launch" / "robocar_real.launch.py"
+    spec = importlib.util.spec_from_file_location("robocar_real_launch", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    entities = module.generate_launch_description().entities
+    recorder, = (entity for entity in entities if isinstance(entity, ExecuteProcess)
+                 and type(entity) is ExecuteProcess)
+    defaults = {entity.name: "".join(part.text for part in entity.default_value)
+                for entity in entities if isinstance(entity, DeclareLaunchArgument)
+                and all(hasattr(part, "text") for part in entity.default_value or ())}
+    words = ["".join(getattr(part, "text", "<arg>") for part in word) for word in recorder.cmd]
+    return words, defaults
+
+
+def test_recording_names_topics_the_way_each_distro_accepts(monkeypatch):
+    words, defaults = recorded_command(monkeypatch, "lyrical")
+    assert words[words.index("--topics") + 1] == "<arg>/compressed"
+    assert defaults["use_imu_heading"] == "false"
+    humble, _ = recorded_command(monkeypatch, "humble")
+    assert humble == [word for word in words if word != "--topics"]
+
+
 def test_command_path_requires_a_stamped_subscriber_and_at_most_one_publisher():
     def endpoint(name, topic_type=COMMAND_TYPE):
         return SimpleNamespace(node_namespace="/", node_name=name, topic_type=topic_type)
@@ -63,3 +111,7 @@ def test_command_path_requires_a_stamped_subscriber_and_at_most_one_publisher():
     assert command_path([session], [runtime])["pass"]
     assert not command_path([session, endpoint("teleop")], [runtime])["pass"]
     assert not command_path([session], [endpoint("twist_only", "geometry_msgs/msg/Twist")])["pass"]
+    # A recorder or "ros2 topic echo" listens to /cmd_vel but does not drive.
+    listeners = [endpoint("rosbag2_recorder"), endpoint("_ros2cli_4242")]
+    assert not command_path([session], listeners)["pass"]
+    assert command_path([session], [*listeners, runtime])["pass"]

@@ -2,7 +2,8 @@
 
 No simulator, no robot_state_publisher and no cmd_vel adapter: on the robot
 robocar_runtime publishes TF and /odom and takes /cmd_vel. Every node runs on
-wall-clock time, and the IMU comes from the autopilot topic instead of /imu.
+wall-clock time. The heading comes from /odom: the autopilot's IMU message uses NED
+axes and its own quaternion order, so the lap controller cannot steer by it.
 
     ros2 launch autorace_lane robocar_real.launch.py camera_driver:=v4l2_camera record:=true
     ros2 launch autorace_lane robocar_real.launch.py mode:=lane   # lane keeping only
@@ -48,6 +49,8 @@ def generate_launch_description():
         return IfCondition(EqualsSubstitution(configuration, value))
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    # Humble takes the topic names as plain arguments and rejects --topics.
+    topics_option = [] if os.environ.get("ROS_DISTRO") == "humble" else ["--topics"]
     return LaunchDescription([
         DeclareLaunchArgument(
             "mode", default_value="lap", choices=["lap", "lane"],
@@ -62,8 +65,8 @@ def generate_launch_description():
             description="IMU topic of the autopilot; the simulator used /imu",
         ),
         DeclareLaunchArgument(
-            "use_imu_heading", default_value="true", choices=["true", "false"],
-            description="false takes the heading from /odom when the IMU has no orientation",
+            "use_imu_heading", default_value="false", choices=["true", "false"],
+            description="true needs an IMU topic with a ROS (ENU) orientation; false uses /odom",
         ),
         DeclareLaunchArgument(
             "session_manager", default_value="true", choices=["true", "false"],
@@ -134,7 +137,7 @@ def generate_launch_description():
         ExecuteProcess(
             condition=IfCondition(LaunchConfiguration("record")), output="screen",
             cmd=["ros2", "bag", "record", "-s", "mcap", "--storage-preset-profile", "zstd_fast",
-                 "-o", LaunchConfiguration("bag_dir"), "--topics",
+                 "-o", LaunchConfiguration("bag_dir"), *topics_option,
                  [image_topic, "/compressed"], imu_topic, *RECORDED_TOPICS],
         ),
     ])

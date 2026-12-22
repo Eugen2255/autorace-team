@@ -5,9 +5,10 @@ import pytest
 from rclpy.time import Time
 
 from autorace_lane.cmd_session import (
-    CALL_TIMEOUT_NS, GUIDED, RETRY_NS, SILENCE_NS, STATUS_GRACE_NS, CommandSession,
-    CommandSessionNode,
+    CALL_TIMEOUT_NS, GUIDED, MAX_COMMAND_AGE_NS, RETRY_NS, SILENCE_NS, STATUS_GRACE_NS,
+    CommandSession, CommandSessionNode, usable_command,
 )
+from autorace_lane.guard import velocity_message
 
 
 MS = 1_000_000
@@ -130,4 +131,45 @@ def test_late_control_success_after_stop_sends_a_fresh_zero(enabling_node):
     stop, = enabling_node.publisher.publish.call_args.args
     assert (stop.twist.linear.x, stop.twist.angular.z) == (0., 0.)
     assert stop.header.stamp.sec == 2
+    assert enabling_node.session.state == "idle"
+
+
+def test_late_answer_to_an_old_attempt_leaves_the_new_attempt_alone(enabling_node):
+    # Stop and go again before the runtime has answered the first request.
+    assert enabling_node.session.on_command(0., 0., 50 * MS) == "forward"
+    assert enabling_node.session.on_command(.1, 0., 60 * MS) == "enable"
+    enabling_node.attempt = 2
+    future = Mock()
+    future.result.return_value = SimpleNamespace(success=True, message="")
+
+    enabling_node.after_enable(1, future)
+    enabling_node.publisher.publish.assert_not_called()
+
+    enabling_node.after_enable(2, future)
+    enabling_node.publisher.publish.assert_not_called()
+    assert enabling_node.session.on_command(.1, 0., 110 * MS) == "forward"
+
+
+@pytest.mark.parametrize("linear, angular, age_ns, usable", [
+    (.1, 0., 10 * MS, True),
+    (.1, 0., MAX_COMMAND_AGE_NS + 1, False),
+    (.1, 0., -MAX_COMMAND_AGE_NS - 1, False),
+    (float("nan"), 0., 0, False),
+    (.1, float("inf"), 0, False),
+    (0., 0., 9_000 * MS, True),  # a stop is never held back
+])
+def test_only_current_finite_motion_is_usable(linear, angular, age_ns, usable):
+    assert usable_command(linear, angular, age_ns) is usable
+
+
+@pytest.mark.parametrize("linear, stamp_s", [(.1, 1), (float("nan"), 2)], ids=["old", "nan"])
+def test_unusable_motion_neither_enables_control_nor_reaches_the_runtime(
+        enabling_node, linear, stamp_s):
+    enabling_node.session = CommandSession()
+    enabling_node.begin_enable = Mock()
+
+    enabling_node.on_command(velocity_message(linear, 0., Time(seconds=stamp_s).to_msg()))
+
+    enabling_node.begin_enable.assert_not_called()
+    enabling_node.publisher.publish.assert_not_called()
     assert enabling_node.session.state == "idle"

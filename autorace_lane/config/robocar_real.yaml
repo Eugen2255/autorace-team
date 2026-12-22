@@ -21,10 +21,11 @@ autorace_lap:
     # Keep only the colour used on the track once it is known.
     parking_marker_colors: ["green", "blue", "white"]
 
-# Used with camera_driver:=v4l2_camera. Frame rate is the camera's own for this size.
+# Used with camera_driver:=v4l2_camera. 640 x 480 is the size measured on the robot
+# (about 30 Hz on 22 December 2026) and the size recognition was tuned on in the simulator.
 v4l2_camera:
   ros__parameters:
     video_device: /dev/video0
     pixel_format: YUYV
     output_encoding: rgb8
-    image_size: [896, 672]
+    image_size: [640, 480]

@@ -12,6 +12,7 @@ import numpy as np
 GREEN_MIN_FRAMES = 3
 GREEN_MIN_RUN_NS = 110_000_000
 GREEN_MAX_GAP_NS = 400_000_000
+LEFT_THE_LINE_M = .02
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,13 @@ class StartBrake:
 
         self.speed = min(limit, self.speed + self.config.acceleration_mps2 * dt_s)
         return self.speed
+
+    def hold(self, travel_m):
+        """Stop for an obstacle: accelerate from rest, and from the line only on a new green."""
+        self.speed = 0.0
+        if self.state == "accelerating" and travel_m < LEFT_THE_LINE_M:
+            self.state = "waiting_green"
+            self.clear_green()
 
     def invalidate(self):
         self.clear_green()

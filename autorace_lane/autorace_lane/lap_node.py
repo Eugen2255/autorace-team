@@ -124,8 +124,9 @@ class LapController(Node):
         self.last_frame = stamp
         try:
             image = self.bridge.imgmsg_to_cv2(self.sensors.camera, desired_encoding="bgr8")
-        except (CvBridgeError, cv2.error, ValueError, TypeError):
-            return None
+        except (CvBridgeError, cv2.error, ValueError, TypeError) as error:
+            self.sensors.reject_frame()
+            raise ValueError("unreadable camera frame") from error
         return image, self.global_pose(at_frame), stamp
 
     def start_command(self, pose, now, dt):
@@ -204,6 +205,7 @@ class LapController(Node):
         linear, angular = self.parking.command(section_pose(pose, PARKING), now)
         if self.parking.stage == "finished":
             self.enter("to_gate")
+            return 0., 0., "transition"
         return linear, angular, "parking"
 
     def gate_command(self, pose, now):
@@ -221,6 +223,14 @@ class LapController(Node):
         return linear, angular, status
 
     def command(self, pose, now, wall, dt):
+        linear, angular, status = self.section_command(pose, now, wall, dt)
+        if status == "transition":
+            # Drive on in the same tick. On the robot a zero ends the control session,
+            # and the next motion has to wait for Guided and enable_control again.
+            return self.section_command(pose, now, wall, dt)
+        return linear, angular, status
+
+    def section_command(self, pose, now, wall, dt):
         if self.phase == "start":
             return self.start_command(pose, now, dt)
         if self.phase in self.links:
@@ -274,15 +284,18 @@ class LapController(Node):
             raw = self.sensors.odometry[-1]
             if self.origin is None:
                 self.origin = raw
+            pose = self.global_pose(raw)
             try:
-                linear, angular, reason = self.command(self.global_pose(raw), now, wall, dt)
+                linear, angular, reason = self.command(pose, now, wall, dt)
             except (cv2.error, ValueError, ZeroDivisionError):
                 reason = "invalid_observation"
+                self.start.speed = 0.
             if linear or angular:
                 points = to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
                 if obstacle_in_sweep(points, linear, angular):
                     linear = angular = 0.
                     reason = "obstacle_in_sweep"
+                    self.start.hold(pose[0] - START[0])
         self.pub.publish(velocity_message(linear, angular, when.to_msg()))
         self.status("stage", self.stage())
         self.status("status", reason)

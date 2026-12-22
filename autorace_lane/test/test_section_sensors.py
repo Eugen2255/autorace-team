@@ -1,0 +1,104 @@
+import math
+from collections import deque
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from nav_msgs.msg import Odometry
+from rclpy.time import Time
+from sensor_msgs.msg import Image, Imu
+
+from autorace_lane.section_sensors import SectionSensors, imu_heading
+
+
+MS = 1_000_000
+NOW = 100_000 * MS
+
+
+def make_sensors(use_imu_heading):
+    sensors = SectionSensors.__new__(SectionSensors)
+    sensors.use_imu_heading = use_imu_heading
+    sensors.steady = sensors.clock = SimpleNamespace(now=lambda: Time(nanoseconds=NOW))
+    sensors.logger = Mock()
+    sensors.imu, sensors.odometry = deque(maxlen=64), deque(maxlen=32)
+    sensors.clear()
+    return sensors
+
+
+def stamped(msg, stamp):
+    msg.header.stamp = Time(nanoseconds=stamp).to_msg()
+    return msg
+
+
+def odometry(stamp, x, y, yaw):
+    msg = stamped(Odometry(), stamp)
+    msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
+    msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return msg
+
+
+def autopilot_imu(yaw):
+    """Orientation of a level robot as stock ArduPilot Rover 4.7.2 publishes it."""
+    msg = stamped(Imu(), NOW - 10 * MS)
+    msg.header.frame_id = "base_link_ned"
+    q = msg.orientation
+    q.x, q.y, q.z, q.w = math.cos(yaw / 2), 0., 0., math.sin(yaw / 2)  # w, x, y, z
+    return msg
+
+
+@pytest.mark.parametrize("size, usable", [(12, True), (11, False), (1, False), (0, False)])
+def test_incomplete_frame_is_not_usable(size, usable):
+    sensors = make_sensors(False)
+    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * size)
+    sensors.on_image(stamped(frame, NOW - 10 * MS))
+    assert sensors.frame.valid is usable
+
+
+def test_unreadable_frame_stops_the_robot_until_the_next_one():
+    sensors = make_sensors(False)
+    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
+    sensors.on_image(stamped(frame, NOW - 60 * MS))
+    sensors.reject_frame()
+    assert sensors.readiness(NOW, NOW) == "lane_lost"
+    sensors.on_image(stamped(frame, NOW - 10 * MS))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"  # the frame itself is fine again
+
+
+@pytest.mark.parametrize("yaw", [0., math.pi / 6, math.pi / 2, math.pi])
+def test_autopilot_ned_imu_never_provides_the_heading(yaw):
+    assert imu_heading(autopilot_imu(yaw)) is None
+    sensors = make_sensors(True)
+    sensors.on_imu(autopilot_imu(yaw))
+    sensors.on_odom(odometry(NOW - 10 * MS, 0., 0., yaw))
+    assert not sensors.odometry  # the robot stays put instead of driving on a false heading
+    sensors.logger.warning.assert_called_once()
+
+
+def test_ros_imu_orientation_provides_the_heading():
+    msg = autopilot_imu(0.)
+    msg.header.frame_id = "imu_link"
+    q = msg.orientation
+    q.x, q.y, q.z, q.w = 0., 0., math.sin(.35), math.cos(.35)
+    assert imu_heading(msg) == pytest.approx(.70)
+
+
+def test_odometry_without_jumps_is_passed_through():
+    sensors = make_sensors(False)
+    for step in range(5):
+        sensors.on_odom(odometry(NOW - (500 - 50 * step) * MS, .3 + .01 * step, -.2, 3.1))
+    pose = sensors.odometry[-1]
+    assert (pose.x, pose.y, pose.yaw) == pytest.approx((.34, -.2, 3.1))
+    sensors.logger.warning.assert_not_called()
+
+
+def test_odometry_restart_keeps_position_and_heading_without_imu():
+    sensors = make_sensors(False)
+    north = math.pi / 2
+    for step, (x, y, yaw) in enumerate([
+        (1., 2.00, north), (1., 2.01, north),  # driving along +y
+        (0., 0., 0.), (.01, 0., 0.),  # the source restarts at its own origin
+    ]):
+        sensors.on_odom(odometry(NOW - (500 - 50 * step) * MS, x, y, yaw))
+    pose = sensors.odometry[-1]
+    assert (pose.x, pose.y, pose.yaw) == pytest.approx((1., 2.02, north))
+    sensors.logger.warning.assert_called_once()
