@@ -120,9 +120,31 @@ def first_block_side(points, config):
     return None
 
 
-def obstacle_in_sweep(points, linear, angular):
-    """Test the padded footprint along the next 0.65 s of the requested arc."""
-    # Base origin is at the wheel axle. The rear overhang is longer than the nose.
+def likely_block_side(points, config):
+    """The better of the two layouts by all three blocks, or None if neither stands out.
+
+    For a robot that cannot read the first block alone: the blocks alternate, so each of
+    them votes, and they may stand up to 17 cm away from their places.
+    """
+    progress, lateral = points.T
+    score = 0
+    for number in range(3):
+        centre = config.first_block_m + number * config.block_spacing_m
+        near = (abs(progress - centre) <= .17) & (abs(lateral) >= .05) & (abs(lateral) <= .36)
+        balance = np.count_nonzero(near & (lateral > 0)) - np.count_nonzero(near & (lateral < 0))
+        score += balance * (-1)**number
+    return None if abs(score) < 4 else int(np.sign(score))
+
+
+# The robot measured from the wheel axle: rear, front and half of the width. The rear overhang
+# is longer than the nose. The tight outline leaves only millimetres to a 279 x 221 mm robot.
+PADDED_OUTLINE_M = (-.235, .095, .130)
+TIGHT_OUTLINE_M = (-.222, .082, .117)
+
+
+def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M):
+    """Test the footprint along the next 0.65 s of the requested arc."""
+    rear, front, half_width = outline
     for dt in (0.0, .16, .32, .48, .65):
         yaw = angular * dt
         if abs(angular) < 1e-6:
@@ -131,6 +153,6 @@ def obstacle_in_sweep(points, linear, angular):
             radius = linear / angular
             x, y = radius * math.sin(yaw), radius * (1 - math.cos(yaw))
         p, q = to_local(points, x, y, yaw).T
-        if np.any((p >= -.235) & (p <= .095) & (abs(q) <= .130)):
+        if np.any((p >= rear) & (p <= front) & (abs(q) <= half_width)):
             return True
     return False

@@ -17,7 +17,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
-from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
+from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
@@ -108,7 +108,7 @@ class StartBrakeNode(Node):
             image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
             if min(image.shape[:2]) < 20:
                 raise ValueError("Image is too small")
-            color = signal_color(image) if self.mission.state == "waiting_green" else None
+            color = self.mission.signal.read(image) if self.mission.state == "waiting_green" else None
             distance = (
                 braking_entry_distance(image, self.config)
                 if self.mission.state == "accelerating" else None

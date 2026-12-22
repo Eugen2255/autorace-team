@@ -77,6 +77,32 @@ def test_sensor_disagreement_keeps_parking_stationary():
     assert parking.free_cell == 1
 
 
+@pytest.mark.parametrize("camera, lidar, points, waits_s, free, by", [
+    (0, 1, (0, 9), 2.5, 0, "lidar alone"),
+    (None, 0, (9, 0), 2.5, 1, "lidar alone"),
+    (1, None, (0, 0), 4., 0, "camera alone"),
+    (None, None, (4, 1), 6., 1, "guess"),
+    (None, None, (0, 0), 6., 0, "guess"),
+])
+def test_one_failing_sensor_does_not_hold_the_robot(camera, lidar, points, waits_s, free, by):
+    parking = Parking(CONFIG)
+    pose, start = (0., 0., .65), 10**9
+    parking.command(pose, start)
+    for step in range(1, 100):
+        parking.observe_camera(camera)
+        parking.observe_lidar(lidar, points)
+        if any(parking.command(pose, start + step * 100_000_000)):
+            break
+    assert step / 10 == pytest.approx(waits_s, abs=.11)
+    assert (parking.free_cell, parking.chosen_by) == (free, by)
+
+
+def test_turns_never_become_slower_than_the_motors_can():
+    parking = Parking(CONFIG)
+    assert parking.command((0., 0., CONFIG.look_yaw_rad - .025), 1) == (0., .15)
+    assert parking.command((0., 0., CONFIG.look_yaw_rad + .025), 1) == (0., -.15)
+
+
 def test_enters_forwards_holds_then_reverses():
     parking = Parking(CONFIG)
     parking.command((0., 0., .65), 1)

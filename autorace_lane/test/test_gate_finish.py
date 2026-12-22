@@ -37,26 +37,114 @@ def test_stop_line_distance_follows_the_camera_model():
     assert stop_line_distance(im, CameraModel(height_m=.123)) > default + .01
 
 
-def test_waits_for_three_confirmed_open_frames_after_closed():
+AT_LINE = (.49, 0., 0.)
+FLAG = np.array([[1.02, .09], [1.02, .11], [1.02, .13]])
+POST = np.array([[1.02, -.23], [1.02, -.235]])
+
+
+class Gate:
+    """A robot at the stop line that gets a frame and a scan every 0.1 s."""
+
+    def __init__(self):
+        self.mission, self.now = GateFinish(GateFinishConfig()), 10**9
+        self.pose = AT_LINE
+        assert self.mission.command(self.pose, self.now) == (0., 0., "waiting_gate")
+
+    def see(self, position, points=POST, seconds=1.):
+        """Return after how many seconds the robot drives on, or None."""
+        for step in range(1, round(seconds * 10) + 1):
+            self.now += 100_000_000
+            self.mission.observe(None, position, self.pose[0], self.now)
+            self.mission.observe_arm(points, self.pose[0], self.now)
+            self.mission.command(self.pose, self.now)
+            if self.mission.stage != "waiting_gate":
+                return step / 10
+        return None
+
+
+def test_drives_on_soon_after_the_flag_goes_up():
+    gate = Gate()
+    assert gate.see("closed", FLAG, 4.) is None
+    assert gate.see("open") == pytest.approx(.5, abs=.11)
+    assert gate.mission.command(AT_LINE, gate.now)[0] > 0
+
+
+def test_one_closed_frame_begins_the_confirmation_again():
+    gate = Gate()
+    gate.see("closed", seconds=2.)
+    for _ in range(5):
+        assert gate.see("open", seconds=.3) is None
+        assert gate.see("closed", seconds=.1) is None
+
+
+@pytest.mark.parametrize("camera", ["open", None])
+def test_flag_in_the_scan_overrules_the_camera(camera):
+    gate = Gate()
+    assert gate.see(camera, FLAG, 40.) is None
+
+
+def test_lowered_flag_never_lets_the_robot_go():
+    gate = Gate()
+    assert gate.see("closed", POST, 60.) is None  # the flag is below the scan plane
+
+
+def test_lidar_ends_a_false_closed_reading_of_the_camera():
+    gate = Gate()
+    gate.see("closed", FLAG, 4.)
+    assert gate.see("closed", POST, 10.) == pytest.approx(3., abs=.2)
+    # The same false reading does not stop the robot again behind the line.
+    assert gate.see("closed", POST, .5) == .1
+
+
+def test_flag_that_left_the_lane_unseen_opens_the_gate():
+    gate = Gate()
+    gate.see("closed", POST, 4.)
+    assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
+
+
+def test_unrecognised_gate_does_not_hold_the_robot_for_good():
+    assert Gate().see("open", POST, 30.) == pytest.approx(6., abs=.2)
+    assert Gate().see(None, POST, 30.) == pytest.approx(12., abs=.2)
+
+
+@pytest.mark.parametrize("position, points", [("closed", POST), ("open", FLAG)])
+def test_arm_lowered_again_stops_the_robot_behind_the_line(position, points):
+    gate = Gate()
+    gate.see("closed", FLAG, 4.)
+    gate.see("open")
+    gate.pose = (.55, 0., 0.)
+    for _ in range(2):
+        gate.now += 100_000_000
+        gate.mission.observe(None, position, .55, gate.now)
+        gate.mission.observe_arm(points, .55, gate.now)
+    assert gate.mission.command(gate.pose, gate.now) == (0., 0., "waiting_gate")
+    assert gate.mission.stage == "waiting_gate"
+
+
+def test_interrupted_sensors_begin_the_confirmation_again():
+    gate = Gate()
+    gate.see("closed", FLAG, 2.)
+    gate.see("open", seconds=.3)
+    gate.mission.forget()
+    assert gate.see("open", seconds=.3) is None
+    assert gate.see("open") is not None
+
+
+def test_red_thing_above_the_road_does_not_hide_the_lowered_flag():
+    image = cv2.imread(str(FIXTURES / "closed.png"))
+    height, width = image.shape[:2]
+    cv2.rectangle(image, (int(.65*width), int(.05*height)), (int(.75*width), int(.15*height)),
+                  (20, 20, 230), -1)
+    assert gate_position(image) == "closed"
+
+
+def test_route_is_found_again_from_farther_away():
     mission = GateFinish(GateFinishConfig())
-    for i in range(3):
-        mission.observe(.135, "closed", .49, i * 90_000_000)
-    assert mission.command((.49, 0., 0.), 1_000_000_000) == (0., 0., "waiting_gate")
-    for stamp in (1_600_000_000, 1_700_000_000, 1_800_000_000):
-        mission.observe(.135, "open", .49, stamp)
-    mission.command((.49, 0., 0.), 1_810_000_000)
-    assert mission.stage == "waiting_gate"
-    mission.observe(.135, "closed", .49, 1_850_000_000)
-    mission.observe(.135, "open", .49, 1_900_000_000)
-    mission.observe(.135, None, .49, 2_000_000_000)
-    mission.observe(.135, "open", .49, 2_100_000_000)
-    mission.observe(.135, "open", .49, 2_200_000_000)
-    mission.command((.49, 0., 0.), 2_220_000_000)
-    assert mission.stage == "waiting_gate"
-    mission.observe(.135, "open", .49, 2_300_000_000)
-    assert mission.command((.49, 0., 0.), 2_310_000_000) == (0., 0., "waiting_gate")
-    assert mission.stage == "to_finish"
-    assert mission.command((.49, 0., 0.), 2_320_000_000)[0] > 0
+    mission.stage, mission.left_at_m = "to_finish", .49
+    beside = (1.2, .25, 0.)
+    assert mission.command(beside, 10**9) == (0., 0., "off_route")
+    mission.search_wider()
+    assert mission.command(beside, 10**9)[0] > 0
 
 
 def test_final_turn_returns_in_opposite_heading_and_passes_the_checker():

@@ -57,8 +57,7 @@ class GateFinishNode(Node):
         if at_frame is None:
             return
         if self.last_frame_stamp and stamp - self.last_frame_stamp > 450_000_000:
-            self.mission.line_estimates.clear()
-            self.mission.open_stamps.clear()
+            self.mission.forget()
         self.last_frame_stamp = stamp
         progress, _, _ = at_frame.relative_to(self.origin)
         try:
@@ -79,7 +78,11 @@ class GateFinishNode(Node):
         if self.mission.stage in ("approach", "waiting_gate"):
             if abs(local[1]) > .14 or abs(local[2]) > .4:
                 return 0., 0., "off_route"
+        if self.mission.stage == "approach" or self.mission.watches_the_arm(local[0]):
             self.observe()
+            origin = self.origin
+            points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw)
+            self.mission.observe_arm(points, local[0], self.sensors.scan.stamp)
         linear, angular, status = self.mission.command(local, now)
         if linear or angular:
             points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)
@@ -106,8 +109,7 @@ class GateFinishNode(Node):
             reason = self.sensors.readiness(timestamp, self.steady.now().nanoseconds)
         if reason:
             linear = angular = 0.
-            self.mission.line_estimates.clear()
-            self.mission.open_stamps.clear()
+            self.mission.forget()
         else:
             linear, angular, reason = self.command(timestamp)
 

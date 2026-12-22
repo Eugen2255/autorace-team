@@ -1,4 +1,9 @@
-"""One command publisher for the continuous AutoRace 2026 simulator course."""
+"""One command publisher for the continuous AutoRace 2026 course.
+
+enabled:=true begins a new lap from the start line, enabled:=false ends it. By the race rules
+a failed station costs its own points only, so no station holds the robot for good: every
+wait for a camera or lidar reading has a limit and a second-best decision after it.
+"""
 
 from collections import deque
 import math
@@ -11,6 +16,7 @@ import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
@@ -21,10 +27,15 @@ from .guard import velocity_message
 from .landmarks import find_place
 from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
 from .camera_model import declare_camera
-from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors
-from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
+from .parking import (
+    Parking, ParkingConfig, camera_occupied, lidar_occupied, lidar_votes, marker_colors,
+)
+from .roadworks import (
+    PADDED_OUTLINE_M, TIGHT_OUTLINE_M, RoadworksConfig, first_block_side, likely_block_side,
+    obstacle_in_sweep, steering, to_local,
+)
 from .section_sensors import PlanarPose, SectionSensors, stamp_ns
-from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
+from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason
 
 # Cruise speeds of the full lap, m/s. The single-section launches keep the slower speeds
@@ -39,6 +50,20 @@ SPEED = {
 # Share of the error seen in one scan that is corrected at once. The lidar gives ten scans
 # a second, so the place settles within a second and the noise averages out.
 CORRECTION_GAIN = .3
+
+# How long the robot stands before it goes on without the reading it waits for, seconds.
+LANE_PATIENCE_S = 1.5  # then the zigzag is driven by odometry...
+LANE_IS_BACK_S = 1.  # ...until the camera has seen the lane for so long
+OFF_ROUTE_PATIENCE_S = 1.5
+BLOCK_PATIENCE_S = 2.5  # then all three blocks vote for the layout
+BLOCK_GUESS_S = 6.
+OBSTACLE_PATIENCE_S = 3.  # then the robot passes with millimetres to spare or backs out
+CLEAR_TICKS = 20  # ticks with a free padded outline after which the padding is back
+LOST_LANE_MPS = .10
+
+# A step of the system clock back by less than this (time synchronisation on the robot) only
+# makes the samples look late for a moment. A longer one is a restarted simulator.
+CLOCK_STEP_NS = 1_000_000_000
 
 
 def section_pose(pose, origin):
@@ -59,6 +84,9 @@ class LapController(Node):
     def __init__(self):
         super().__init__("autorace_lap")
         self.declare_parameter("enabled", False)
+        # The way out when the traffic light is not recognised: true starts the robot at once
+        # and turns itself off. The station is lost, the rest of the lap is not.
+        self.declare_parameter("start_without_signal", False)
         # Heading from the IMU orientation; false takes it from /odom instead
         # (needed when the IMU message carries no orientation).
         use_imu_heading = self.declare_parameter(
@@ -77,37 +105,32 @@ class LapController(Node):
         self.marker_colors = marker_colors(self.declare_parameter(
             "parking_marker_colors", ["green"], descriptor=ParameterDescriptor(read_only=True)
         ).value)
-        self.start = StartBrake(StartBrakeConfig(
+        self.start_config = StartBrakeConfig(
             cruise_mps=SPEED["start"],
             camera_height_m=self.camera.height_m, camera_forward_m=self.camera.forward_m,
             camera_pitch_rad=self.camera.pitch_rad,
             camera_focal_width_ratio=self.camera.focal_width_ratio,
-        ))
+        )
         # The gain stays at its default. Raised along with the speed, it cut the zigzag
         # corners as soon as the drive was slower than asked.
         self.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
         self.roadworks = RoadworksConfig(speed_mps=SPEED["roadworks"])
-        self.parking = Parking(ParkingConfig(
+        self.parking_config = ParkingConfig(
             travel_mps=SPEED["parking_lane"], parking_mps=SPEED["parking_cell"],
-        ))
-        self.gate = GateFinish(GateFinishConfig(
+        )
+        self.gate_config = GateFinishConfig(
             approach_speed_mps=SPEED["gate_approach"], finish_speed_mps=SPEED["gate_finish"],
             arc_radius_m=(GATE[1] - START[1]) / 2,
-        ))
+        )
         self.paths = connections()
         self.links = {
             "to_bumps": "bumps", "to_roadworks": "roadworks",
             "to_parking": "parking", "to_gate": "gate",
         }
-        self.phase = "start"
-        self.follower = None
-        self.origin = self.first_origin = None
         self.lane_sample = self.lane_center = self.lane_row = None
-        self.first_block = self.braked_ns = None
-        self.last_frame = self.last_scan = self.last_match = self.last_lane = self.last_time = 0
-        self.block_votes = deque(maxlen=3)
-        self.time_fault = False
-        self.reported = {}
+        self.last_time = 0
+        self.was_enabled = False
+        self.new_lap()
         self.pub = self.create_publisher(TwistStamped, "/cmd_vel", 1)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.outputs = {
@@ -117,6 +140,31 @@ class LapController(Node):
         }
         self.create_subscription(PointStamped, "/lane_detector/center", self.on_center, 1)
         self.create_timer(.05, self.tick, clock=self.steady)
+
+    def new_lap(self):
+        """Forget the last attempt: the next one begins at the start line with a red light."""
+        self.start = StartBrake(self.start_config)
+        self.parking = Parking(self.parking_config)
+        self.gate = GateFinish(self.gate_config)
+        self.pid.reset()
+        self.phase = "start"
+        self.entered_ns = 0
+        self.follower = None
+        self.origin = self.first_origin = None
+        self.first_block = self.braked_ns = None
+        self.last_frame = self.last_scan = self.last_match = self.last_lane = 0
+        self.block_votes = deque(maxlen=3)
+        self.time_fault = False
+        self.lane_lost_ns = self.lane_seen_ns = None
+        self.by_odometry = False
+        self.blocks_reach_m = .25
+        self.squeezing, self.clear_ticks = False, 0
+        self.waiting_for, self.waiting_since_ns = None, 0
+        self.reported = {}
+
+    def waited(self, reason, now):
+        """Seconds for which this reason has been holding the robot without a break."""
+        return (now - self.waiting_since_ns) / 1e9 if self.waiting_for == reason else 0.
 
     def status(self, key, value):
         if self.reported.get(key) == value:
@@ -163,8 +211,10 @@ class LapController(Node):
     def enter(self, phase):
         self.phase = phase
         if phase in self.paths:
-            self.follower = PathFollower(self.paths[phase], SPEED[phase])
+            self.follower = PathFollower(
+                self.paths[phase], LOST_LANE_MPS if phase == "bumps" else SPEED[phase])
         self.last_frame = self.last_scan = 0
+        self.entered_ns = self.last_time
 
     def observation(self):
         stamp = self.sensors.frame.stamp_ns
@@ -187,12 +237,17 @@ class LapController(Node):
         if sample is not None:
             image, frame_pose, stamp = sample
             if self.start.state == "waiting_green":
-                color = signal_color(image)
+                color = self.start.signal.read(image)
                 self.start.observe_signal(color, stamp)
                 self.status("signal", color)
             elif self.start.state == "accelerating":
                 distance = braking_entry_distance(image, self.start.config)
                 self.start.observe_zone(frame_pose[0] - START[0], distance)
+        if (self.start.state == "waiting_green"
+                and self.get_parameter("start_without_signal").value):
+            self.get_logger().warning("Starting without the traffic light, as requested")
+            self.set_parameters([Parameter("start_without_signal", value=False)])
+            self.start.state = "accelerating"
         self.start.start_if_green()
         velocity = self.start.command_speed(x - START[0], dt, True)
         if self.start.state == "stopped":
@@ -212,49 +267,97 @@ class LapController(Node):
             return 0., 0., "transition"
         reason = lane_stop_reason(self.lane_sample, now, wall, 400_000_000, 700_000_000)
         if reason:
+            self.lane_seen_ns = None
+            self.lane_lost_ns = self.lane_lost_ns or now
+        else:
+            self.lane_lost_ns = None
+            self.lane_seen_ns = self.lane_seen_ns or now
+        if self.by_odometry and not reason and now - self.lane_seen_ns >= LANE_IS_BACK_S * 1e9:
+            self.by_odometry = False
+            self.get_logger().info("The lane is seen again")
+        if not self.by_odometry and reason:
             self.pid.reset()
-            return 0., 0., reason
+            if now - self.lane_lost_ns < LANE_PATIENCE_S * 1e9:
+                return 0., 0., reason
+            self.by_odometry = True
+            self.follower.search_wider()
+            self.get_logger().warning(f"No lane ({reason}): driving by odometry")
+        if self.by_odometry:
+            linear, angular, status = self.follow(pose, now)
+            if status == "arrived":
+                self.enter("to_roadworks")
+                return 0., 0., "transition"
+            return linear, angular, status
         linear, angular = self.pid.velocities(self.lane_center, self.lane_sample.stamp_ns)
         return linear, angular, "forwarding"
 
-    def roadworks_command(self, pose):
+    def follow(self, pose, now):
+        """Follow the path of the section; after a stop beside it, come back from farther away."""
+        if self.waited("off_route", now) >= OFF_ROUTE_PATIENCE_S:
+            self.follower.search_wider()
+        return self.follower.command(pose)
+
+    def find_first_block(self, now):
         scan = self.sensors.scan
+        if scan.stamp == self.last_scan:
+            return
+        self.last_scan = scan.stamp
+        waited = (now - self.entered_ns) / 1e9
+        points = self.survey_points(ROADWORKS)
+        side, how = first_block_side(points, self.roadworks), ""
+        if side is None and waited >= BLOCK_PATIENCE_S:
+            side, how = likely_block_side(points, self.roadworks), ", judged by all blocks"
+        if side is None:
+            self.block_votes.clear()
+            if waited < BLOCK_GUESS_S:
+                return
+            # No block stands out, so nothing is near the path on either side.
+            side, how = 1, ", a guess: no block was recognised"
+        else:
+            self.block_votes.append(side)
+            if len(self.block_votes) < 3 or len(set(self.block_votes)) > 1:
+                return
+        self.first_block = side
+        self.status("first_block", "left" if side == 1 else "right")
+        if how:
+            self.get_logger().warning(f"First block: {'left' if side == 1 else 'right'}{how}")
+
+    def roadworks_command(self, pose, now):
         if self.first_block is None:
-            if scan.stamp != self.last_scan:
-                self.last_scan = scan.stamp
-                side = first_block_side(self.survey_points(ROADWORKS), self.roadworks)
-                if side is None:
-                    self.block_votes.clear()
-                else:
-                    self.block_votes.append(side)
-                    if len(self.block_votes) == 3 and len(set(self.block_votes)) == 1:
-                        self.first_block = side
-                        self.status("first_block", "left" if side == 1 else "right")
+            self.find_first_block(now)
             return 0., 0., "waiting_first_block"
         x, y, yaw = section_pose(pose, ROADWORKS)
         if x >= self.roadworks.finish_m:
             self.enter("to_parking")
             return 0., 0., "transition"
-        if not (-.06 <= x and abs(y) <= .25 and abs(yaw) <= 1.0):
+        if self.waited("off_route", now) >= OFF_ROUTE_PATIENCE_S:
+            self.blocks_reach_m = .40
+        if not (-.30 <= x and abs(y) <= self.blocks_reach_m and abs(yaw) <= 1.2):
             return 0., 0., "off_route"
         return (self.roadworks.speed_mps,
                 steering(x, y, yaw, self.first_block, self.roadworks), "forwarding")
 
+    def look_at_cells(self):
+        scan, config = self.sensors.scan, self.parking.config
+        if scan.stamp != self.last_scan:
+            self.last_scan = scan.stamp
+            points = self.survey_points(PARKING)
+            self.parking.observe_lidar(lidar_occupied(points, config), lidar_votes(points, config))
+        sample = self.observation()
+        if sample is not None:
+            image, frame_pose, _ = sample
+            self.parking.observe_camera(camera_occupied(
+                image, section_pose(frame_pose, PARKING), config, self.camera, self.marker_colors))
+
     def parking_command(self, pose, now):
+        chosen = self.parking.free_cell
         if self.parking.stage == "selecting":
-            scan = self.sensors.scan
-            if scan.stamp != self.last_scan and abs(scan.stamp - self.sensors.frame.stamp_ns) <= 240_000_000:
-                sample = self.observation()
-                if sample is not None:
-                    image, frame_pose, _ = sample
-                    self.last_scan = scan.stamp
-                    visual = camera_occupied(image, section_pose(frame_pose, PARKING),
-                                             self.parking.config, self.camera, self.marker_colors)
-                    lidar = lidar_occupied(self.survey_points(PARKING), self.parking.config)
-                    self.parking.observe(visual, lidar)
-                    if self.parking.free_cell is not None:
-                        self.status("free_cell", ("left", "right")[self.parking.free_cell])
+            self.look_at_cells()
         linear, angular = self.parking.command(section_pose(pose, PARKING), now)
+        if self.parking.free_cell != chosen:
+            cell = ("left", "right")[self.parking.free_cell]
+            self.status("free_cell", cell)
+            self.get_logger().info(f"Free cell: {cell}, chosen by {self.parking.chosen_by}")
         if self.parking.stage == "finished":
             self.enter("to_gate")
             return 0., 0., "transition"
@@ -273,7 +376,9 @@ class LapController(Node):
             self.gate.observe_lane(*point, section_pose(self.global_pose(at_frame), GATE))
 
     def gate_command(self, pose, now):
-        if self.gate.stage in ("approach", "waiting_gate"):
+        here = section_pose(pose, GATE)
+        stage = self.gate.stage
+        if stage == "approach" or self.gate.watches_the_arm(here[0]):
             self.observe_lane()
             sample = self.observation()
             if sample is not None:
@@ -282,7 +387,16 @@ class LapController(Node):
                 self.status("barrier", position or "unknown")
                 self.gate.observe(stop_line_distance(image, self.camera), position,
                                   section_pose(frame_pose, GATE)[0], stamp)
-        linear, angular, status = self.gate.command(section_pose(pose, GATE), now)
+            if self.sensors.scan.stamp != self.last_scan:
+                self.last_scan = self.sensors.scan.stamp
+                self.gate.observe_arm(self.survey_points(GATE), here[0], self.last_scan)
+        if self.waited("off_route", now) >= OFF_ROUTE_PATIENCE_S:
+            self.gate.search_wider()
+        linear, angular, status = self.gate.command(here, now)
+        if stage == "waiting_gate" and self.gate.stage == "to_finish":
+            self.get_logger().info(f"Driving on: {self.gate.released_by}")
+        elif stage == "to_finish" and self.gate.stage == "waiting_gate":
+            self.get_logger().warning("The arm is down again: stopping")
         if self.gate.stage == "finished":
             self.enter("finished")
         return linear, angular, status
@@ -299,7 +413,7 @@ class LapController(Node):
         if self.phase == "start":
             return self.start_command(pose, now, dt)
         if self.phase in self.links:
-            linear, angular, status = self.follower.command(pose)
+            linear, angular, status = self.follow(pose, now)
             if status == "arrived":
                 self.enter(self.links[self.phase])
                 return 0., 0., "transition"
@@ -307,7 +421,7 @@ class LapController(Node):
         if self.phase == "bumps":
             return self.bumps_command(pose, now, wall)
         if self.phase == "roadworks":
-            return self.roadworks_command(pose)
+            return self.roadworks_command(pose, now)
         if self.phase == "parking":
             return self.parking_command(pose, now)
         if self.phase == "gate":
@@ -318,12 +432,39 @@ class LapController(Node):
         detail = {"start": self.start.state, "parking": self.parking.stage, "gate": self.gate.stage}
         return f"{self.phase}/{detail[self.phase]}" if self.phase in detail else self.phase
 
+    def blocked(self, raw, linear, angular, now):
+        """Whether something stands in the way of the command.
+
+        After a while the robot tries to pass with a bare minimum of clearance, or backs out
+        of the parking cell. It never does so at the start and at the barrier.
+        """
+        points = to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
+        near = obstacle_in_sweep(points, linear, angular, PADDED_OUTLINE_M)
+        self.clear_ticks = 0 if near else self.clear_ticks + 1
+        if self.squeezing and self.clear_ticks >= CLEAR_TICKS:
+            self.squeezing = False
+        if self.waited("obstacle_in_sweep", now) >= OBSTACLE_PATIENCE_S:
+            if self.phase == "parking" and self.parking.stage == "entering":
+                self.get_logger().warning("The cell is not free: backing out")
+                self.parking.leave_cell()
+                return True
+            if self.phase not in ("start", "gate") and not self.squeezing:
+                self.get_logger().warning("Passing an obstacle with the least clearance")
+                self.squeezing = True
+        if near and self.squeezing:
+            return obstacle_in_sweep(points, linear, angular, TIGHT_OUTLINE_M)
+        return near
+
     def tick(self):
         when = self.get_clock().now()
         now = when.nanoseconds
         wall = self.steady.now().nanoseconds
         dt = min(.10, max(0., (now - self.last_time) / 1e9))
-        if now < self.last_time:
+        enabled = self.get_parameter("enabled").value
+        if self.was_enabled and not enabled:
+            self.new_lap()
+        self.was_enabled = enabled
+        if now < self.last_time - CLOCK_STEP_NS:
             self.time_fault = self.origin is not None
             self.sensors.clear()
             self.lane_sample = None
@@ -331,7 +472,7 @@ class LapController(Node):
         ready = self.sensors.readiness(now, wall)
         if self.time_fault:
             reason = "time_reset"
-        elif not self.get_parameter("enabled").value:
+        elif not enabled:
             reason = "disabled"
         else:
             reason = ready
@@ -342,12 +483,12 @@ class LapController(Node):
             self.start.observe_signal("unknown", now)
             self.start.observe_zone(0., None)
             self.parking.observe(None, None)
-            self.gate.open_stamps.clear()
-            self.gate.line_estimates.clear()
+            self.gate.forget()
             self.block_votes.clear()
         else:
             raw = self.sensors.odometry[-1]
-            if self.origin is None:
+            if self.origin is None or self.stage() == "start/waiting_green":
+                # Until the start the robot may still be moved by hand into its place.
                 self.origin = self.first_origin = raw
             self.correct_place(raw)
             pose = self.global_pose(raw)
@@ -356,12 +497,12 @@ class LapController(Node):
             except (cv2.error, ValueError, ZeroDivisionError):
                 reason = "invalid_observation"
                 self.start.speed = 0.
-            if linear or angular:
-                points = to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
-                if obstacle_in_sweep(points, linear, angular):
-                    linear = angular = 0.
-                    reason = "obstacle_in_sweep"
-                    self.start.hold(pose[0] - START[0])
+            if (linear or angular) and self.blocked(raw, linear, angular, now):
+                linear = angular = 0.
+                reason = "obstacle_in_sweep"
+                self.start.hold(pose[0] - START[0])
+        if reason != self.waiting_for:
+            self.waiting_for, self.waiting_since_ns = reason, now
         self.pub.publish(velocity_message(linear, angular, when.to_msg()))
         self.status("stage", self.stage())
         self.status("status", reason)

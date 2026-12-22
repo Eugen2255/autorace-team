@@ -63,11 +63,15 @@ def exclusive_cell(strengths, minimum, noise_floor):
     return None
 
 
-def lidar_occupied(points, config):
+def lidar_votes(points, config):
+    """Number of lidar points at the marker's place in each cell."""
     x, y = points.T
     at_depth = abs(y - config.marker_y_m) <= .13
-    votes = [np.count_nonzero(at_depth & (abs(x - center) <= .115)) for center in config.cells]
-    return exclusive_cell(votes, minimum=5, noise_floor=2)
+    return [np.count_nonzero(at_depth & (abs(x - center) <= .115)) for center in config.cells]
+
+
+def lidar_occupied(points, config):
+    return exclusive_cell(lidar_votes(points, config), minimum=5, noise_floor=2)
 
 
 def marker_window(pose, cell_x, config, camera, width, height):
@@ -119,31 +123,82 @@ def camera_occupied(bgr, pose, config, camera=CameraModel(), colors=("green",)):
     return exclusive_cell(votes, minimum=max(8, 30 * scale), noise_floor=max(2, 10 * scale))
 
 
+# The robot waits so long for the camera and the lidar to name the same cell. Then the lidar
+# alone decides, then the camera alone, and at last the cell with fewer points in it: a wrong
+# guess costs this station only, standing here costs all that follow.
+LIDAR_ALONE_NS = 2_500_000_000
+CAMERA_ALONE_NS = 4_000_000_000
+GUESS_NS = 6_000_000_000
+# Slower than this the motors may not turn at all.
+MIN_TURN_RPS = .15
+MIN_DRIVE_MPS = .04
+
+
+def settled(votes):
+    """The cell named by three observations in a row, or None."""
+    return votes[0] if len(votes) == votes.maxlen and len(set(votes)) == 1 else None
+
+
 class Parking:
     def __init__(self, config):
         self.config = config
         self.stage = "survey_turn"
-        self.votes = deque(maxlen=3)
+        self.camera_votes, self.lidar_votes = deque(maxlen=3), deque(maxlen=3)
+        self.points = (0, 0)
+        self.selecting_since_ns = None
         self.free_cell = None
+        self.chosen_by = None
         self.parked_at_ns = None
 
     def observe(self, camera, lidar):
-        if self.stage != "selecting":
-            return
-        if camera is None or camera != lidar:
-            self.votes.clear()
+        self.observe_camera(camera)
+        self.observe_lidar(lidar)
+
+    def observe_camera(self, occupied):
+        self.take(self.camera_votes, occupied)
+
+    def observe_lidar(self, occupied, points=(0, 0)):
+        self.take(self.lidar_votes, occupied)
+        self.points = points
+
+    def take(self, votes, occupied):
+        if occupied is None:
+            votes.clear()
         else:
-            self.votes.append(camera)
-            if len(self.votes) == self.votes.maxlen and len(set(self.votes)) == 1:
-                self.free_cell = 1 - camera
-                self.stage = "align_approach"
+            votes.append(occupied)
+        if self.stage == "selecting":
+            camera, lidar = settled(self.camera_votes), settled(self.lidar_votes)
+            if camera is not None and camera == lidar:
+                self.choose(1 - camera, "camera and lidar")
+
+    def choose(self, cell, by):
+        self.free_cell, self.chosen_by = cell, by
+        self.stage = "align_approach"
+
+    def choose_in_time(self, now_ns):
+        if self.selecting_since_ns is None:
+            self.selecting_since_ns = now_ns
+        waited = now_ns - self.selecting_since_ns
+        camera, lidar = settled(self.camera_votes), settled(self.lidar_votes)
+        if waited >= LIDAR_ALONE_NS and lidar is not None:
+            self.choose(1 - lidar, "lidar alone")
+        elif waited >= CAMERA_ALONE_NS and camera is not None:
+            self.choose(1 - camera, "camera alone")
+        elif waited >= GUESS_NS:
+            self.choose(int(self.points[0] > self.points[1]), "guess")
+
+    def leave_cell(self):
+        """Back out: something stands in the way into the cell."""
+        if self.stage == "entering":
+            self.stage = "reversing"
 
     def turn(self, yaw, target, next_stage):
         error = math.remainder(target - yaw, math.tau)
         if abs(error) <= .020:
             self.stage = next_stage
             return 0., 0.
-        return 0., float(np.clip(2.0 * error, -self.config.max_angular_rps, self.config.max_angular_rps))
+        rate = min(self.config.max_angular_rps, max(MIN_TURN_RPS, 2.0 * abs(error)))
+        return 0., math.copysign(rate, error)
 
     def along(self, remaining, cross_error, yaw, heading, speed, direction, next_stage, now_ns):
         if remaining <= .006:
@@ -155,7 +210,7 @@ class Parking:
         desired = heading + direction * lateral
         error = math.remainder(desired - yaw, math.tau)
         angular = float(np.clip(2.5 * error, -self.config.max_angular_rps, self.config.max_angular_rps))
-        linear = direction * min(speed, max(.027, 1.8 * remaining))
+        linear = direction * min(speed, max(MIN_DRIVE_MPS, 1.8 * remaining))
         return linear, angular
 
     def command(self, pose, now_ns):
@@ -174,7 +229,10 @@ class Parking:
             return self.turn(yaw, c.look_yaw_rad, "selecting")
         if self.stage == "align_approach":
             return self.turn(yaw, 0., "approach_cell")
-        if self.stage == "selecting" or self.stage == "finished":
+        if self.stage == "selecting":
+            self.choose_in_time(now_ns)
+            return 0., 0.
+        if self.stage == "finished":
             return 0., 0.
 
         cell_x = c.cells[self.free_cell]

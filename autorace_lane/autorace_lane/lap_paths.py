@@ -31,6 +31,13 @@ def path_from(start, pieces, spacing=.008):
     return np.asarray(path)
 
 
+# The middle of the lane over the bumps and through the zigzag, measured on the track model:
+# within 8 mm of it everywhere.
+ZIGZAG = (
+    (1.935, 0.), (1.033, 1/.626), (.336, 1/.333), (.658, -1/.347), (.256, 1/3.), (.120, 1/.25),
+)
+
+
 def roadworks_entry():
     """Join the lane-followed zigzag to the calibrated roadworks start."""
     from_xy, to_xy = np.array([.43, 1.60]), np.array(ROADWORKS[:2])
@@ -74,6 +81,8 @@ def connections():
         "to_bumps": path_from(
             (1.31, -1.74, 0.), ((.16, 0.), (.63 * math.pi / 2, 1/.63), (.272, 0.))
         ),
+        # Followed only when the camera has lost the lane.
+        "bumps": path_from((2.10, -.838, math.pi / 2), ZIGZAG),
         "to_roadworks": roadworks_entry(),
         "to_parking": path_from(
             (-1.58, 1.72, math.pi),
@@ -83,20 +92,33 @@ def connections():
     }
 
 
+REACH_M = .16  # farther from the path the robot stops: something is wrong
+WIDE_REACH_M = .35  # the limit after such a stop, and as far as the robot may come back from
+BACK_ON_PATH_M = .08
+MIN_SPEED_MPS = .05  # slower than this the motors may not turn at all
+
+
 class PathFollower:
     def __init__(self, path, speed):
         self.path = path
         self.speed = speed
         self.index = 0
+        self.reach = REACH_M
+
+    def search_wider(self):
+        """Look for the nearest place of the whole path that is still ahead."""
+        self.reach = WIDE_REACH_M
 
     def command(self, pose):
         x, y, yaw = pose
         begin = max(0, self.index - 5)
-        window = self.path[begin:self.index + 40]
+        window = self.path[begin:self.index + 40] if self.reach == REACH_M else self.path[begin:]
         distances = np.linalg.norm(window[:, :2] - (x, y), axis=1)
         nearest = int(distances.argmin())
-        if distances[nearest] > .16:
+        if distances[nearest] > self.reach:
             return 0., 0., "off_route"
+        if distances[nearest] <= BACK_ON_PATH_M:
+            self.reach = REACH_M
         self.index = max(self.index, begin + nearest)
         end_x, end_y, end_heading = self.path[-1, :3]
         along = (x-end_x)*math.cos(end_heading) + (y-end_y)*math.sin(end_heading)
@@ -106,6 +128,6 @@ class PathFollower:
         px, py, heading, curvature, distance = self.path[self.index]
         cross = -(x-px)*math.sin(heading) + (y-py)*math.cos(heading)
         remaining = self.path[-1, 4] - distance
-        speed = min(self.speed, max(.028, 2.0 * remaining))
+        speed = min(self.speed, max(MIN_SPEED_MPS, 2.0 * remaining))
         angular = speed*curvature + 2.8*math.remainder(heading-yaw, math.tau) - 5.6*cross
         return speed, float(np.clip(angular, -.75, .75)), "forwarding"

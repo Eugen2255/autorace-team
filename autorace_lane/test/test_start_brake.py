@@ -3,7 +3,10 @@ from pathlib import Path
 import cv2
 import pytest
 
-from autorace_lane.start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
+from autorace_lane.start_brake import (
+    SignalWatch, StartBrake, StartBrakeConfig, braking_entry_distance, lit_lamps,
+    signal_color,
+)
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "start_brake_frames"
@@ -12,7 +15,44 @@ CONFIG = StartBrakeConfig()
 
 @pytest.mark.parametrize("color", ["red", "yellow", "green"])
 def test_detects_each_lit_disc(color):
-    assert signal_color(cv2.imread(str(FIXTURES / f"{color}.png"))) == color
+    image = cv2.imread(str(FIXTURES / f"{color}.png"))
+    assert signal_color(image) == color
+    assert signal_color(cv2.flip(image, 1)) == color  # the light stands on the other side
+
+
+def with_lamp(image, color, place, size=3):
+    bgr = {"red": (40, 40, 255), "yellow": (30, 190, 255), "green": (90, 255, 40)}[color]
+    return cv2.circle(image.copy(), place, size, bgr, -1)
+
+
+RED = cv2.imread(str(FIXTURES / "red.png"))
+YELLOW = cv2.imread(str(FIXTURES / "yellow.png"))
+GREEN = cv2.imread(str(FIXTURES / "green.png"))
+ASIDE = (480, 170)  # on the other side of the road
+
+
+def test_green_spot_elsewhere_does_not_start_the_robot_on_red():
+    watch = SignalWatch()
+    assert watch.read(with_lamp(RED, "green", ASIDE)) == "red"
+    assert watch.read(with_lamp(YELLOW, "green", ASIDE)) == "yellow"
+
+
+@pytest.mark.parametrize("color", ["red", "yellow"])
+def test_spot_elsewhere_does_not_hide_the_green(color):
+    watch = SignalWatch()
+    assert watch.read(with_lamp(RED, color, ASIDE)) == "red"
+    assert watch.read(with_lamp(GREEN, color, ASIDE)) == "green"
+
+
+def test_red_and_yellow_lit_together_hold_the_robot():
+    lamp, = lit_lamps(RED)
+    x, y = round(lamp.x), round(lamp.y)
+    both = with_lamp(RED, "yellow", (x, y + 9))
+    assert {lamp.color for lamp in lit_lamps(both)} == {"red", "yellow"}
+    assert SignalWatch().read(both) == "red"
+    changing = with_lamp(RED, "green", (x, y + 18))
+    assert {lamp.color for lamp in lit_lamps(changing)} == {"red", "green"}
+    assert SignalWatch().read(changing) == "red"
 
 
 def test_distinguishes_acceleration_floor_from_braking_edge():
@@ -80,13 +120,23 @@ def test_brakes_to_latched_stop_and_requires_fresh_inputs():
     assert mission.command_speed(2.6, .1, True) == 0
 
 
-def test_inconsistent_zone_does_not_let_robot_travel_past_search_limit():
+@pytest.mark.parametrize("sightings", [
+    (),  # the camera has not seen the zone at all
+    ((2.1, .4), (2.12, .56), (2.15, .31)),  # the readings contradict each other
+    ((1.0, .30), (1.05, .25), (1.10, .20)),  # something brown far before the zone
+])
+def test_unrecognised_zone_is_stopped_in_by_odometry(sightings):
     mission = driving()
-    for travel, distance in ((2.1, .4), (2.12, .56), (2.15, .31)):
+    for travel, distance in sightings:
         mission.observe_zone(travel, distance)
     assert mission.stop_at_m is None
-    assert mission.command_speed(CONFIG.search_limit_m, .1, True) == 0
-    assert mission.state == "braking_zone_missing"
+    for step in range(30):
+        speed = mission.command_speed(2.3 + step * .004, .05, True)
+    assert speed == CONFIG.cruise_mps
+    assert 0 < mission.command_speed(CONFIG.nominal_stop_m - .02, .05, True) < CONFIG.cruise_mps
+    assert mission.state == "braking"
+    assert mission.command_speed(CONFIG.nominal_stop_m, .05, True) == 0
+    assert mission.state == "stopped"  # the lap goes on from here
 
 
 def test_clock_reset_disarms_running_mission():
