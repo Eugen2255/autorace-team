@@ -5,8 +5,8 @@ import pytest
 from rclpy.time import Time
 
 from autorace_lane.cmd_session import (
-    CALL_TIMEOUT_NS, GUIDED, MAX_COMMAND_AGE_NS, RETRY_NS, SILENCE_NS, STATUS_GRACE_NS,
-    CommandSession, CommandSessionNode, usable_command,
+    CALL_TIMEOUT_NS, GUIDED, HOLD, HOLD_PATIENCE_NS, MAX_COMMAND_AGE_NS, MAX_COMMAND_LEAD_NS,
+    RETRY_NS, SILENCE_NS, STATUS_GRACE_NS, CommandSession, CommandSessionNode, usable_command,
 )
 from autorace_lane.guard import velocity_message
 
@@ -61,8 +61,8 @@ def test_refused_enable_is_retried_after_a_pause():
 
 def test_stop_by_the_autopilot_is_not_overridden():
     session = started()
-    assert not session.on_status(4, 10 * MS + STATUS_GRACE_NS - 1)  # status still stale
-    assert session.on_status(4, 11 * MS + STATUS_GRACE_NS)  # Hold: operator or runtime stop
+    assert not session.on_status(HOLD, True, 10 * MS + STATUS_GRACE_NS - 1)  # still stale
+    assert session.on_status(HOLD, True, 11 * MS + STATUS_GRACE_NS)  # the operator's Hold
     assert session.on_command(.1, 0., 2_000 * MS) == "drop"
     assert session.on_command(0., 0., 2_050 * MS) == "forward"  # controller stops itself
     assert session.on_command(.1, 0., 2_100 * MS) == "enable"
@@ -73,7 +73,7 @@ def test_guided_status_keeps_the_session():
     status_at = 10 * MS + 2 * STATUS_GRACE_NS
     for received in range(100 * MS, status_at, 100 * MS):
         assert session.on_command(.1, 0., received) == "forward"
-    assert not session.on_status(GUIDED, status_at)
+    assert not session.on_status(GUIDED, True, status_at)
     assert session.on_command(.1, 0., status_at + 10 * MS) == "forward"
 
 
@@ -83,6 +83,7 @@ def enabling_node():
     node.session = CommandSession()
     node.attempt = 1
     node.enable_started_ns = 0
+    node.guided_since_ns = None
     node.now = Mock(return_value=100 * MS)
     node.request_enable = Mock()
     node.publisher = Mock()
@@ -153,7 +154,7 @@ def test_late_answer_to_an_old_attempt_leaves_the_new_attempt_alone(enabling_nod
 @pytest.mark.parametrize("linear, angular, age_ns, usable", [
     (.1, 0., 10 * MS, True),
     (.1, 0., MAX_COMMAND_AGE_NS + 1, False),
-    (.1, 0., -MAX_COMMAND_AGE_NS - 1, False),
+    (.1, 0., -MAX_COMMAND_LEAD_NS - 1, False),
     (float("nan"), 0., 0, False),
     (.1, float("inf"), 0, False),
     (0., 0., 9_000 * MS, True),  # a stop is never held back
@@ -173,3 +174,186 @@ def test_unusable_motion_neither_enables_control_nor_reaches_the_runtime(
     enabling_node.begin_enable.assert_not_called()
     enabling_node.publisher.publish.assert_not_called()
     assert enabling_node.session.state == "idle"
+
+
+def watched():
+    """A session with an autopilot in Guided, already driving."""
+    session = CommandSession(watch_mode=True)
+    assert session.on_command(.1, 0., 0) == "enable"
+    session.on_status(GUIDED, True, 5 * MS)
+    session.on_enabled(True, 10 * MS)
+    return session
+
+
+def test_new_session_waits_until_hold_is_reported():
+    session = watched()
+    assert session.on_command(0., 0., 100 * MS) == "forward"
+    assert session.on_command(.1, 0., 150 * MS) == "drop"  # the runtime still waits for Hold
+    session.on_status(GUIDED, True, 160 * MS)
+    assert session.on_command(.1, 0., 200 * MS) == "drop"
+    session.on_status(HOLD, True, 210 * MS)
+    assert session.on_command(.1, 0., 250 * MS) == "enable"
+
+
+def test_missed_hold_is_requested_again():
+    session = watched()
+    session.on_command(0., 0., 100 * MS)
+    due = 100 * MS + HOLD_PATIENCE_NS
+    assert not session.needs_hold(due - 1)
+    assert session.needs_hold(due)
+    assert not session.needs_hold(due + 1)  # not on every tick
+    assert session.needs_hold(due + HOLD_PATIENCE_NS)
+    session.on_status(HOLD, True, due + HOLD_PATIENCE_NS + 1)
+    assert not session.needs_hold(due + 3 * HOLD_PATIENCE_NS)
+
+
+def test_mode_chosen_by_the_operator_after_a_stop_is_left_alone():
+    session = watched()
+    session.on_command(0., 0., 100 * MS)
+    session.on_status(0, True, 200 * MS)  # Manual
+    assert not session.needs_hold(5_000 * MS)
+    assert session.on_command(.1, 0., 5_000 * MS) == "drop"
+
+
+def test_two_refusals_go_through_hold():
+    session = CommandSession(watch_mode=True)
+    session.on_status(GUIDED, True, 0)
+    for t in (0, RETRY_NS + 10 * MS):
+        assert session.on_command(.1, 0., t) == "enable"
+        session.on_enabled(False, t + 5 * MS)
+    later = t + 5 * MS + RETRY_NS
+    assert session.needs_hold(later)
+    assert session.on_command(.1, 0., later) == "drop"
+    session.on_status(HOLD, True, later + 1)
+    assert session.on_command(.1, 0., later + 2) == "enable"
+
+
+def test_stop_of_the_runtime_itself_does_not_block_the_session():
+    session = watched()
+    assert session.on_command(.1, 0., 100 * MS) == "forward"
+    assert session.on_runtime_stop(110 * MS)  # its zero on /ap/cmd_vel comes before Hold
+    assert not session.on_status(HOLD, True, 210 * MS)
+    assert not session.blocked
+    assert session.on_command(.1, 0., 250 * MS) == "enable"
+    session.on_command(0., 0., 300 * MS)
+    assert not session.on_runtime_stop(350 * MS)  # the zero that we have commanded
+
+
+class Robot:
+    """cmd_session, the runtime's stop logic and an autopilot that reports its mode late.
+
+    Rover 4.7.2 compares the mode with the reported one every 0.1 s and repeats it every
+    0.5 s; the runtime refuses control until it has seen the Hold it asked for.
+    """
+
+    STEP = 5 * MS
+
+    def __init__(self, phase_ns, latency_ns=50 * MS):
+        self.t, self.phase_ns, self.latency_ns = 0, phase_ns, latency_ns
+        self.calls = []  # (time, function) of the services on their way
+        self.mode = HOLD
+        self.reported, self.reported_at = None, 0
+        self.owned = self.waits_for_hold = False
+        self.runtime_mode = None
+        node = self.node = CommandSessionNode.__new__(CommandSessionNode)
+        node.session = CommandSession(watch_mode=True)
+        node.attempt, node.enable_started_ns, node.guided_since_ns = 0, None, None
+        node.now = lambda: self.t
+        node.get_logger = Mock()
+        node.get_clock = lambda: SimpleNamespace(now=lambda: Time(nanoseconds=self.t + 10**9))
+        node.publisher = SimpleNamespace(publish=self.on_cmd_vel)
+        node.mode_type = SimpleNamespace(Request=lambda mode: mode)
+        node.mode_client = self.client(self.switch, self.latency_ns)
+        node.enable_client = self.client(self.enable, MS)
+        self.driven = 0
+
+    def client(self, serve, latency_ns):
+        def call_async(request):
+            future = SimpleNamespace(callbacks=[], value=None)
+            future.add_done_callback = future.callbacks.append
+            future.result = lambda: future.value
+
+            def answer():
+                future.value = serve(request)
+                for callback in future.callbacks:
+                    callback(future)
+
+            self.calls.append((self.t + latency_ns, answer))
+            return future
+        return SimpleNamespace(service_is_ready=lambda: True, call_async=call_async)
+
+    def switch(self, mode):
+        self.mode = mode
+        return SimpleNamespace(status=True, curr_mode=mode)
+
+    def enable(self, request):
+        ok = not self.owned and self.runtime_mode == GUIDED and not self.waits_for_hold
+        self.stop_runtime()
+        self.owned = ok
+        return SimpleNamespace(success=ok, message="" if ok else "refused")
+
+    def stop_runtime(self):
+        if self.owned and self.runtime_mode == GUIDED:
+            self.waits_for_hold = True
+            self.node.on_runtime_output(velocity_message(0., 0., Time().to_msg()))
+            self.calls.append((self.t + self.latency_ns, lambda: self.switch(HOLD)))
+        self.owned = False
+
+    def on_cmd_vel(self, msg):
+        if msg.twist.linear.x == 0.:
+            self.stop_runtime()
+        elif self.owned and self.mode == GUIDED:
+            self.driven += 1
+
+    def run(self, seconds, speed):
+        end = self.t + round(seconds * 1e9)
+        while self.t < end:
+            self.t += self.STEP
+            due = [call for call in self.calls if call[0] <= self.t]
+            self.calls = [call for call in self.calls if call[0] > self.t]
+            for _, answer in due:
+                answer()
+            if (self.t + self.phase_ns) % (100 * MS) < self.STEP and (
+                    self.mode != self.reported or self.t - self.reported_at >= 500 * MS):
+                self.reported, self.reported_at = self.mode, self.t
+                self.runtime_mode = self.mode
+                self.waits_for_hold &= self.mode != HOLD
+                self.owned &= self.mode == GUIDED
+                self.node.on_status(SimpleNamespace(mode=self.mode, armed=True))
+            if self.t % (50 * MS) == 0:
+                self.node.on_command(velocity_message(speed, 0., Time(
+                    nanoseconds=self.t + 10**9).to_msg()))
+                self.node.on_tick()
+
+
+@pytest.mark.parametrize("stop_ticks", [1, 2, 4, 10])
+@pytest.mark.parametrize("latency_ms", [10, 50, 150])
+def test_robot_drives_on_after_a_stop_of_any_length(stop_ticks, latency_ms):
+    for phase in range(0, 100, 5):
+        robot = Robot(phase * MS, latency_ms * MS)
+        robot.run(2., .1)
+        assert robot.driven
+        for _ in range(3):
+            robot.run(stop_ticks * .05, 0.)
+            before = robot.driven
+            robot.run(1.6, .1)
+            assert robot.driven > before + 5, f"stuck at phase {phase} ms"
+
+
+def test_robot_drives_on_after_the_runtime_stopped_by_itself():
+    robot = Robot(0)
+    robot.run(2., .1)
+    robot.stop_runtime()  # for example after a gap in /ap/status
+    before = robot.driven
+    robot.run(2., .1)
+    assert robot.driven > before + 5
+
+
+def test_robot_stays_where_the_operator_stopped_it():
+    robot = Robot(0)
+    robot.run(3., .1)
+    robot.mode = HOLD
+    robot.run(1., .1)
+    before = robot.driven
+    robot.run(5., .1)
+    assert robot.driven == before

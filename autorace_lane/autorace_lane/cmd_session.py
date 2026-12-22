@@ -7,9 +7,17 @@ stays silent for 0.3 s; the next motion needs Guided (mode 15) and a new
 between them and /cmd_vel. It forwards stops immediately and, before forwarding
 motion after a stop, switches to Guided and enables control again.
 
-If the autopilot leaves Guided while a session is active (an operator stop, a
-runtime safety Hold), the node does not re-enable control until the controller
-itself commands a stop. A hardware Safety stop or Disarm is never overridden.
+The order matters. After a stop the runtime asks the autopilot for Hold and refuses
+control until /ap/status has shown it. The autopilot compares its mode with the reported
+one only every 0.1 s, so Guided requested too early hides that Hold for good and the robot
+never drives again. Hence: wait until Hold is reported, ask for Guided, wait until Guided
+is reported, enable control.
+
+A stop that nobody commanded is one of two kinds. The runtime stops by itself, for example
+after a gap in /ap/status: it sends one zero to /ap/cmd_vel first, and the session is opened
+again as soon as Hold is reported. An operator's stop comes without that zero, and control
+then stays off until the controller itself commands a stop. A hardware Safety stop or Disarm
+is never overridden.
 
 After a silent stream the runtime itself switches to Hold, so an operator's Hold cannot
 be told apart then. Stop a run with enabled:=false, Safety or Disarm, not with Hold.
@@ -26,14 +34,25 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from std_srvs.srv import SetBool
 
+from .guard import velocity_message
 
-GUIDED = 15
+
+HOLD, GUIDED = 4, 15
 MOVE_EPS = 1e-6
 SILENCE_NS = 250_000_000  # the runtime watchdog ends a silent session after 0.3 s
 STATUS_GRACE_NS = 1_000_000_000  # /ap/status is slow; ignore it right after enabling
 RETRY_NS = 500_000_000
 CALL_TIMEOUT_NS = 2_000_000_000
-MAX_COMMAND_AGE_NS = 300_000_000
+# The runtime ends the session on a command older than 0.3 s or stamped 0.05 s ahead.
+MAX_COMMAND_AGE_NS = 250_000_000
+MAX_COMMAND_LEAD_NS = 40_000_000
+# /ap/status repeats twice a second and shows a new mode within 0.1 s. Hold that has not
+# appeared by now was missed or never requested, so it is requested again.
+HOLD_PATIENCE_NS = 700_000_000
+# If the new mode is not reported by now, let the runtime judge by its own copy of the status.
+GUIDED_PATIENCE_NS = 700_000_000
+# So many refusals in a row mean that the runtime still waits for a Hold it has not seen.
+REFUSALS_BEFORE_HOLD = 2
 
 
 def is_stop(linear, angular):
@@ -43,23 +62,41 @@ def is_stop(linear, angular):
 def usable_command(linear, angular, age_ns):
     """A stop always passes; motion needs finite speeds and a current stamp."""
     return is_stop(linear, angular) or (
-        math.isfinite(linear) and math.isfinite(angular) and abs(age_ns) <= MAX_COMMAND_AGE_NS)
+        math.isfinite(linear) and math.isfinite(angular)
+        and -MAX_COMMAND_LEAD_NS <= age_ns <= MAX_COMMAND_AGE_NS)
 
 
 class CommandSession:
-    """Session bookkeeping without ROS; times are steady-clock nanoseconds."""
+    """Session bookkeeping without ROS; times are steady-clock nanoseconds.
 
-    def __init__(self):
+    With watch_mode the autopilot reports its mode, and a new session waits for Hold after
+    the previous one. Without an autopilot (a simulator) there is nothing to wait for.
+    """
+
+    def __init__(self, watch_mode=False):
         self.state = "idle"  # idle, enabling or active
-        self.blocked = False  # the runtime stopped on its own: wait for a commanded stop
+        self.blocked = False  # stopped by the operator: wait for a commanded stop
+        self.watch_mode = watch_mode
+        self.mode = None  # the last one reported
+        self.hold_due_ns = None  # when to ask for Hold ourselves; None if it is not awaited
         self.last_motion_ns = self.active_since_ns = None
         self.next_attempt_ns = 0
+        self.refusals = 0
+
+    def await_hold(self, now_ns, patience_ns=HOLD_PATIENCE_NS):
+        if self.watch_mode:
+            self.hold_due_ns = now_ns + patience_ns
+
+    def end(self, now_ns):
+        self.state = "idle"
+        self.await_hold(now_ns)
 
     def on_command(self, linear, angular, now_ns):
         """Return "forward", "enable" (enable first, drop this command) or "drop"."""
         if is_stop(linear, angular):
             self.blocked = False
-            self.state = "idle"
+            if self.state != "idle":
+                self.end(now_ns)
             return "forward"
         if self.blocked:
             return "drop"
@@ -67,7 +104,7 @@ class CommandSession:
         if self.state != "idle":
             self.last_motion_ns = now_ns
             return "forward" if self.state == "active" else "drop"
-        if now_ns >= self.next_attempt_ns:
+        if self.hold_due_ns is None and now_ns >= self.next_attempt_ns:
             self.state = "enabling"
             self.last_motion_ns = now_ns
             return "enable"
@@ -79,19 +116,37 @@ class CommandSession:
         if ok:
             self.state = "active"
             self.active_since_ns = now_ns
+            self.refusals = 0
         else:
             self.state = "idle"
             self.next_attempt_ns = now_ns + RETRY_NS
+            self.refusals += 1
+            if self.refusals >= REFUSALS_BEFORE_HOLD:
+                self.refusals = 0
+                self.await_hold(now_ns, patience_ns=0)
 
     def on_tick(self, now_ns):
         """End an active or pending session when the command stream goes silent."""
         if self.state != "idle" and now_ns - self.last_motion_ns > SILENCE_NS:
-            self.state = "idle"
+            self.end(now_ns)
             return True
         return False
 
-    def on_status(self, mode, now_ns):
+    def needs_hold(self, now_ns):
+        """Whether to request Hold now: it is awaited, but the autopilot does not report it.
+
+        Another mode than Guided was chosen by the operator and is left alone.
+        """
+        if self.hold_due_ns is None or now_ns < self.hold_due_ns or self.mode not in (None, GUIDED):
+            return False
+        self.hold_due_ns = now_ns + HOLD_PATIENCE_NS
+        return True
+
+    def on_status(self, mode, armed, now_ns):
         """Return True when the autopilot left Guided although no stop was commanded."""
+        self.mode = mode
+        if mode == HOLD or not armed:
+            self.hold_due_ns = None  # the runtime does not wait any longer either
         if (self.state == "active" and mode != GUIDED
                 and now_ns - self.active_since_ns > STATUS_GRACE_NS):
             self.state = "idle"
@@ -99,25 +154,38 @@ class CommandSession:
             return True
         return False
 
+    def on_runtime_stop(self, now_ns):
+        """The runtime has ended the session by itself; return True if that is news."""
+        if self.state == "idle":
+            return False
+        self.end(now_ns)
+        return True
+
 
 class CommandSessionNode(Node):
     def __init__(self):
         super().__init__("cmd_session")
         read_only = ParameterDescriptor(read_only=True)
-        mode_service = self.declare_parameter(
-            "mode_service", "/ap/mode_switch", descriptor=read_only).value
-        enable_service = self.declare_parameter(
-            "enable_service", "/robocar/enable_control", descriptor=read_only).value
-        status_topic = self.declare_parameter(
-            "status_topic", "/ap/status", descriptor=read_only).value
-        self.session = CommandSession()
+
+        def name(parameter, default):
+            return self.declare_parameter(parameter, default, descriptor=read_only).value
+
+        mode_service = name("mode_service", "/ap/mode_switch")
+        enable_service = name("enable_service", "/robocar/enable_control")
+        status_topic = name("status_topic", "/ap/status")
+        output_topic = name("runtime_output_topic", "/ap/cmd_vel")
+        self.session = CommandSession(watch_mode=bool(mode_service and status_topic))
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.attempt = 0
         self.enable_started_ns = None
+        self.guided_since_ns = None  # when the switch to Guided was accepted, not yet reported
         self.publisher = self.create_publisher(TwistStamped, "/cmd_vel", 1)
         self.create_subscription(TwistStamped, "/cmd_vel_request", self.on_command, 1)
+        if output_topic:
+            self.create_subscription(TwistStamped, output_topic, self.on_runtime_output,
+                                     qos_profile_sensor_data)
         self.enable_client = self.create_client(SetBool, enable_service)
-        self.mode_client = self.mode_request = None
+        self.mode_client = self.mode_type = None
         if mode_service or status_topic:
             try:
                 from ardupilot_msgs.msg import Status
@@ -128,7 +196,7 @@ class CommandSessionNode(Node):
                     "mode_service:='' and status_topic:=''") from error
             if mode_service:
                 self.mode_client = self.create_client(ModeSwitch, mode_service)
-                self.mode_request = ModeSwitch.Request(mode=GUIDED)
+                self.mode_type = ModeSwitch
             if status_topic:
                 self.create_subscription(Status, status_topic, self.on_status,
                                          qos_profile_sensor_data)
@@ -155,12 +223,13 @@ class CommandSessionNode(Node):
     def begin_enable(self):
         self.attempt += 1
         attempt, self.enable_started_ns = self.attempt, self.now()
+        self.guided_since_ns = None
         if self.mode_client is None:
             self.request_enable(attempt)
         elif not self.mode_client.service_is_ready():
             self.finish(False, "mode service is not available")
         else:
-            self.mode_client.call_async(self.mode_request).add_done_callback(
+            self.mode_client.call_async(self.mode_type.Request(mode=GUIDED)).add_done_callback(
                 lambda future: self.after_mode(attempt, future))
 
     def after_mode(self, attempt, future):
@@ -173,10 +242,13 @@ class CommandSessionNode(Node):
             return
         if result is None or not result.status:
             self.finish(False, "switch to Guided was refused")
+        elif self.session.watch_mode and self.session.mode != GUIDED:
+            self.guided_since_ns = self.now()  # on_status or on_tick goes on
         else:
             self.request_enable(attempt)
 
     def request_enable(self, attempt):
+        self.guided_since_ns = None
         if not self.enable_client.service_is_ready():
             self.finish(False, "enable_control service is not available")
             return
@@ -198,9 +270,11 @@ class CommandSessionNode(Node):
         if ok and self.session.state == "idle":
             # The runtime may have accepted the request after our previous zero. While a
             # newer attempt is pending, this zero would close the session it has opened.
-            stop = TwistStamped()
-            stop.header.stamp = self.get_clock().now().to_msg()
-            self.publisher.publish(stop)
+            self.publish_stop()
+            self.session.await_hold(self.now())
+
+    def publish_stop(self):
+        self.publisher.publish(velocity_message(0., 0., self.get_clock().now().to_msg()))
 
     def is_current_attempt(self, attempt, now):
         if attempt != self.attempt or self.session.state != "enabling":
@@ -213,6 +287,7 @@ class CommandSessionNode(Node):
         return True
 
     def finish(self, ok, detail):
+        self.guided_since_ns = None
         self.session.on_enabled(ok, self.now())
         if self.session.state == "active":
             self.get_logger().info("Control session enabled")
@@ -223,15 +298,30 @@ class CommandSessionNode(Node):
     def on_tick(self):
         now = self.now()
         if self.session.state == "enabling":
-            self.is_current_attempt(self.attempt, now)
-        else:
-            self.session.on_tick(now)
+            if (self.is_current_attempt(self.attempt, now) and self.guided_since_ns is not None
+                    and now - self.guided_since_ns > GUIDED_PATIENCE_NS):
+                self.request_enable(self.attempt)
+        elif self.session.on_tick(now):
+            self.publish_stop()
+        if self.session.needs_hold(now) and self.mode_client is not None:
+            self.get_logger().info("Hold is not reported after a stop: requesting it")
+            self.mode_client.call_async(self.mode_type.Request(mode=HOLD))
 
     def on_status(self, msg):
-        if self.session.on_status(msg.mode, self.now()):
+        if self.session.on_status(msg.mode, bool(msg.armed), self.now()):
             self.get_logger().warning(
                 f"Autopilot left Guided (mode {msg.mode}) without a commanded stop; "
                 "control stays off until the controller stops")
+        if (msg.mode == GUIDED and self.guided_since_ns is not None
+                and self.is_current_attempt(self.attempt, self.now())):
+            self.request_enable(self.attempt)
+
+    def on_runtime_output(self, msg):
+        # The runtime's last command before its own Hold request is an exact zero.
+        if msg.twist.linear.x == 0. and msg.twist.angular.z == 0.:
+            if self.session.on_runtime_stop(self.now()):
+                self.get_logger().warning("The runtime ended the control session by itself; "
+                                          "driving on as soon as Hold is reported")
 
 
 def main():
