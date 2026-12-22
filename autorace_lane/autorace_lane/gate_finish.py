@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from .camera_model import CameraModel
+from .lane_axis import LaneAxis
 
 
 @dataclass(frozen=True)
@@ -115,11 +116,6 @@ def final_route(config):
     ))
 
 
-# Spread of the lane middle seen by the camera, and what is expected before it is seen:
-# the lane axis within 10 cm and 3 degrees of the estimated one.
-LANE_SIGMA_M = .01
-LANE_PRIOR = np.diag((1 / .10**2, 1 / .05**2))
-
 # How long the way must look free before the robot drives on, seconds.
 MIN_STOP_S = .75
 OPEN_S = .4  # the closed arm was seen, now the flag is up
@@ -181,8 +177,7 @@ class GateFinish:
         self.closed_seen = self.arm_seen = False  # by the camera and by the lidar
         self.stop_progress = config.approach_limit_m
         self.shift = 0.  # correction of the progress by the stop line
-        self.lane_information, self.lane_sum = LANE_PRIOR.copy(), np.zeros(2)
-        self.axis = (0., 0.)  # offset and slope of the lane axis in the estimated frame
+        self.lane = LaneAxis(config.lane_search_m)
         self.stopped_ns = self.looked_ns = None  # the stop at the line, the last picture
         self.closed, self.opened, self.not_closed = Run(), Run(), Run()  # the camera's frames
         self.arm, self.free = Run(), Run()  # the lidar's scans
@@ -225,7 +220,7 @@ class GateFinish:
         """Look for the lowered arm in a scan given in the estimated frame of the section."""
         if not self.watches_the_arm(progress):
             return
-        if arm_in_scan(self.to_lane(points), self.config):
+        if arm_in_scan(self.lane.points(points) + (self.shift, 0.), self.config):
             self.arm.add(stamp)
             self.arm_seen |= self.arm.lasts(.1, stamp)
             self.free.clear()
@@ -284,35 +279,10 @@ class GateFinish:
         camera = self.closed.count >= 2 and self.released_by != LIDAR_FREE
         return camera or (self.arm.count >= 2 and self.released_by != LIDAR_DOUBTED)
 
-    def observe_lane(self, ahead, left, pose):
-        """Take in the middle of the lane, seen ahead and to the left of the stated pose."""
-        if self.stage not in ("approach", "waiting_gate"):
-            return
-        x, y, yaw = pose
-        cosine, sine = math.cos(yaw), math.sin(yaw)
-        along, across = x + cosine*ahead - sine*left, y + sine*ahead + cosine*left
-        if abs(across) > self.config.lane_search_m:
-            return
-        row = np.array([1., along])
-        self.lane_information += np.outer(row, row) / LANE_SIGMA_M**2
-        self.lane_sum += row * across / LANE_SIGMA_M**2
-        self.axis = tuple(np.linalg.solve(self.lane_information, self.lane_sum))
-
     def aligned(self, pose):
         """Pose in the frame of the lane: y = 0 is its middle, the stop line is at stop_line_m."""
-        offset, slope = self.axis
-        turn = math.atan(slope)
-        cosine, sine = math.cos(turn), math.sin(turn)
-        x, y = pose[0], pose[1] - offset
-        return cosine*x + sine*y + self.shift, cosine*y - sine*x, math.remainder(pose[2] - turn, math.tau)
-
-    def to_lane(self, points):
-        """Points of the estimated section frame in the frame of the lane, as in aligned()."""
-        offset, slope = self.axis
-        turn = math.atan(slope)
-        cosine, sine = math.cos(turn), math.sin(turn)
-        x, y = points[:, 0], points[:, 1] - offset
-        return np.column_stack((cosine*x + sine*y + self.shift, cosine*y - sine*x))
+        x, y, yaw = self.lane.pose(pose)
+        return x + self.shift, y, yaw
 
     def search_wider(self):
         """Look for the nearest place of the whole route that is still ahead."""

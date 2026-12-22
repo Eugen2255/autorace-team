@@ -25,6 +25,7 @@ from .controller import LanePID, PIDConfig
 from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
 from .guard import velocity_message
 from .landmarks import find_place
+from .lane_axis import LaneAxis
 from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
 from .camera_model import declare_camera
 from .parking import (
@@ -60,6 +61,8 @@ BLOCK_GUESS_S = 6.
 OBSTACLE_PATIENCE_S = 3.  # then the robot passes with millimetres to spare or backs out
 CLEAR_TICKS = 20  # ticks with a free padded outline after which the padding is back
 LOST_LANE_MPS = .10
+
+START_LANE_SEARCH_M = .12  # the lane is this close to where the last frames have shown it
 
 # A step of the system clock back by less than this (time synchronisation on the robot) only
 # makes the samples look late for a moment. A longer one is a restarted simulator.
@@ -144,6 +147,7 @@ class LapController(Node):
     def new_lap(self):
         """Forget the last attempt: the next one begins at the start line with a red light."""
         self.start = StartBrake(self.start_config)
+        self.start_lane = LaneAxis(START_LANE_SEARCH_M)
         self.parking = Parking(self.parking_config)
         self.gate = GateFinish(self.gate_config)
         self.pid.reset()
@@ -204,7 +208,10 @@ class LapController(Node):
                          self.roadworks, self.sensors.lidar_at)
         if fix is None:
             return
-        place = np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw]))
+        self.move_to(raw, np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw])))
+
+    def move_to(self, raw, place):
+        """Take the robot to be at this place on the track."""
         self.origin = origin_for(raw, place)
         x, y, yaw = section_pose(place, self.global_pose(raw, self.first_origin))
         self.status("correction", f"{x:+.2f} m ahead, {y:+.2f} m left, {math.degrees(yaw):+.0f} deg")
@@ -250,7 +257,6 @@ class LapController(Node):
         self.status("signal", color)
 
     def start_command(self, pose, now, dt):
-        x, y, yaw = pose
         if self.start.state == "waiting_green" and self.sent_off:
             self.get_logger().warning("Starting without the traffic light, as requested")
             self.set_parameters([Parameter("start_without_signal", value=False)])
@@ -263,16 +269,21 @@ class LapController(Node):
                 image, frame_pose, _ = sample
                 distance = braking_entry_distance(image, self.start.config)
                 self.start.observe_zone(frame_pose[0] - START[0], distance)
+        if self.start.state in ("accelerating", "braking"):
+            self.observe_lane(self.start_lane, START)
+        # The robot is put on the start line by hand: it follows the lane, not its first heading.
+        x, y, yaw = self.start_lane.pose(section_pose(pose, START))
         self.start.start_if_green()
-        velocity = self.start.command_speed(x - START[0], dt, True)
+        velocity = self.start.command_speed(pose[0] - START[0], dt, True)
         if self.start.state == "stopped":
             if self.braked_ns is None:
                 self.braked_ns = now
+                self.move_to(self.sensors.odometry[-1], (START[0] + x, START[1] + y, yaw))
             elif now - self.braked_ns >= 1_300_000_000:
                 self.enter("to_bumps")
         if not velocity:
             return 0., 0., self.start.state
-        angular = np.clip(-2.5*yaw - 5.0*(y - START[1]), -.6, .6)
+        angular = np.clip(-2.5*yaw - 5.0*y, -.6, .6)
         return velocity, float(angular), "forwarding"
 
     def bumps_command(self, pose, now, wall):
@@ -378,8 +389,8 @@ class LapController(Node):
             return 0., 0., "transition"
         return linear, angular, "parking"
 
-    def observe_lane(self):
-        """Pass a new lane middle from the camera on to the gate section."""
+    def observe_lane(self, lane, anchor):
+        """Pass a new lane middle from the camera on to the estimate of a straight section."""
         sample = self.lane_sample
         if sample is None or not sample.valid or sample.stamp_ns == self.last_lane:
             return
@@ -390,13 +401,14 @@ class LapController(Node):
             return
         point = self.camera.road_point(self.lane_center, self.lane_row, image.height / image.width)
         if point is not None:
-            self.gate.observe_lane(*point, section_pose(self.global_pose(at_frame), GATE))
+            lane.observe(*point, section_pose(self.global_pose(at_frame), anchor))
 
     def gate_command(self, pose, now):
         here = section_pose(pose, GATE)
         stage = self.gate.stage
         if stage == "approach" or self.gate.watches_the_arm(here[0]):
-            self.observe_lane()
+            if stage != "to_finish":
+                self.observe_lane(self.gate.lane, GATE)
             sample = self.observation()
             if sample is not None:
                 image, frame_pose, stamp = sample

@@ -208,12 +208,12 @@ def test_lane_middle_corrects_the_axis(offset, turn):
         ahead, across = .35, -real[1] - .35*math.sin(real[2])
         estimate = (cosine*real[0] - sine*real[1], sine*real[0] + cosine*real[1] + offset,
                     real[2] + turn)
-        mission.observe_lane(ahead, across / math.cos(real[2]), estimate)
+        mission.lane.observe(ahead, across / math.cos(real[2]), estimate)
     assert mission.aligned(estimate) == pytest.approx(real, abs=.008)
 
 
 def test_lane_far_from_the_expected_one_is_ignored():
     config = GateFinishConfig()
     mission = GateFinish(config)
-    mission.observe_lane(.35, config.lane_search_m + .02, (0., 0., 0.))
-    assert mission.axis == (0., 0.)
+    mission.lane.observe(.35, config.lane_search_m + .02, (0., 0., 0.))
+    assert mission.aligned((.2, .01, .1)) == pytest.approx((.2, .01, .1))

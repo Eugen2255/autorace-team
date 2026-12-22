@@ -167,14 +167,14 @@ def test_gate_section_gets_each_lane_middle_once(lap):
     lap.sensors.camera = SimpleNamespace(width=640, height=480)
     lap.lane_center, lap.lane_row = .5, .565
     lap.lane_sample = LaneSample(NOW, NOW, True)
-    lap.observe_lane()
-    lap.observe_lane()
-    (ahead, left, pose), = [call.args for call in lap.gate.observe_lane.call_args_list]
+    lap.observe_lane(lap.gate.lane, GATE)
+    lap.observe_lane(lap.gate.lane, GATE)
+    (ahead, left, pose), = [call.args for call in lap.gate.lane.observe.call_args_list]
     assert (ahead, left) == pytest.approx((.3455, 0.), abs=1e-3)
     assert pose == pytest.approx((.2, 0., 0.), abs=1e-9)
     lap.lane_sample = LaneSample(NOW + 1, NOW, False)
-    lap.observe_lane()
-    lap.gate.observe_lane.assert_called_once()
+    lap.observe_lane(lap.gate.lane, GATE)
+    lap.gate.lane.observe.assert_called_once()
 
 
 def drive(node, seconds, until=lambda: False):
@@ -347,3 +347,39 @@ def test_occupied_cell_is_left_again(lap):
     in_track(lap, [(x + dx, y) for dx in np.linspace(-.05, .05, 5)])
     drive(lap, 90., until=lambda: lap.phase == "to_gate")
     assert lap.phase == "to_gate"
+
+
+@pytest.mark.parametrize("placed_deg, aside", [(0., 0.), (5., -.02), (-5., .03), (3., .04)])
+def test_robot_put_on_the_start_line_askew_follows_the_lane(lap, placed_deg, aside):
+    lap.enter("start")
+    lap.start.state = "accelerating"
+    lap.observation = Mock(return_value=None)
+    lap.camera = CameraModel()
+    lap.sensors.camera = SimpleNamespace(width=640, height=480)
+    # The odometry begins at zero, so a point of the track is seen turned the other way.
+    turn = -math.radians(placed_deg)
+    worst = 0.
+    for _ in range(400):
+        raw = lap.sensors.odometry[-1]
+        x, y = from_local(np.array([[raw.x, raw.y]]), 0., aside, -turn)[0]
+        yaw = raw.yaw - turn
+        worst = max(worst, abs(y) if x > 1. else 0.)
+        # The lane middle 0.35 m ahead, projected back into the picture.
+        ahead, left = .35, (0. - y - .35*math.sin(yaw)) / math.cos(yaw)
+        camera = lap.camera
+        reach = ahead - camera.forward_m
+        depth = reach*math.cos(camera.pitch_rad) + camera.height_m*math.sin(camera.pitch_rad)
+        down = (camera.height_m*math.cos(camera.pitch_rad) - reach*math.sin(camera.pitch_rad)) / depth
+        lap.lane_center = .5 - camera.focal_width_ratio * (left - camera.lateral_m) / depth
+        lap.lane_row = .5 + down * camera.focal_width_ratio / .75
+        lap.lane_sample = LaneSample(lap.time, lap.time, True)
+        lap.sensors.nearest_pose.return_value = raw
+        drive(lap, .05)
+        if lap.start.state == "stopped":
+            break
+    assert lap.start.state == "stopped"
+    assert worst < .02
+    # From here on the place on the track is known, whatever the robot's first heading was.
+    place = lap.global_pose(lap.sensors.odometry[-1])
+    assert place[1] == pytest.approx(START[1] + y, abs=.01)
+    assert place[2] == pytest.approx(yaw, abs=.015)
