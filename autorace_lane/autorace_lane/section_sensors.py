@@ -18,6 +18,7 @@ from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orient
 CAMERA_MAX_AGE_NS = 400_000_000
 SCAN_MAX_AGE_NS = 400_000_000
 ODOMETRY_MAX_AGE_NS = 300_000_000
+POSE_LEAD_NS = 40_000_000  # a sample may be ahead of its pose by one odometry period
 
 
 def stamp_ns(stamp):
@@ -64,20 +65,27 @@ class LaserObservation:
 # Wheel odometry that moves farther between two samples than the robot can drive
 # (0.40 m/s limit) has jumped, e.g. a restarted odometry source. Such a step is
 # not travel: the fused pose is kept and integration resumes from the new sample.
-# The robot stops when the odometry is silent, so a longer gap brings no more travel.
+# The runtime stops the robot when the odometry is silent, so a longer gap brings no more
+# travel. Only if the link to the autopilot is lost, the robot keeps its last command until
+# the autopilot's own time limit of 3 s.
 MAX_WHEEL_SPEED_MPS = .60
 MAX_TURN_RPS = 1.5
 MAX_WHEEL_GAP_S = .30
+LOST_LINK_S, LOST_LINK_MPS, LOST_LINK_RPS = 3.5, .30, .80
+LOST_LINK_M = .50  # a longer step ends the runtime itself
 WHEEL_JUMP_MARGIN_M = .02
 WHEEL_JUMP_MARGIN_RAD = .10
 
 
 def is_jump(last, raw):
     step = math.hypot(raw.x - last.x, raw.y - last.y)
-    elapsed = min(max((raw.stamp - last.stamp) / 1e9, 0.), MAX_WHEEL_GAP_S)
     turn = abs(math.remainder(raw.yaw - last.yaw, math.tau))
-    return (step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
-            or turn > MAX_TURN_RPS * elapsed + WHEEL_JUMP_MARGIN_RAD)
+    gap = max((raw.stamp - last.stamp) / 1e9, 0.)
+    driving = min(gap, MAX_WHEEL_GAP_S)
+    unlinked = gap if gap <= LOST_LINK_S else 0.
+    return (step > max(MAX_WHEEL_SPEED_MPS * driving,
+                       min(LOST_LINK_MPS * unlinked, LOST_LINK_M)) + WHEEL_JUMP_MARGIN_M
+            or turn > max(MAX_TURN_RPS * driving, LOST_LINK_RPS * unlinked) + WHEEL_JUMP_MARGIN_RAD)
 
 
 class AnchoredOdometry:
@@ -228,8 +236,12 @@ class SectionSensors:
         while self.late_scans and self.take_scan(self.late_scans[0]):
             self.late_scans.popleft()
 
+    def pose_is_due(self, stamp):
+        """Whether the odometry has not come to this moment yet: a better pose will follow."""
+        return not self.odometry or stamp - self.odometry[-1].stamp > POSE_LEAD_NS
+
     def nearest_pose(self, stamp):
-        if not self.odometry:
+        if self.pose_is_due(stamp):
             return None
         pose = min(self.odometry, key=lambda value: abs(value.stamp - stamp))
         return pose if abs(pose.stamp - stamp) <= 120_000_000 else None
@@ -251,8 +263,7 @@ class SectionSensors:
         stamp = stamp_ns(msg.header.stamp)
         pose = self.nearest_pose(stamp)
         if pose is None:
-            # A scan older than the odometry has missed its pose for good.
-            return bool(self.odometry) and stamp < self.odometry[-1].stamp
+            return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
         points = None
         try:
             mount = self.tf.lookup_transform("base_link", msg.header.frame_id, Time()).transform

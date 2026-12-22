@@ -56,8 +56,6 @@ class GateFinishNode(Node):
         at_frame = self.sensors.nearest_pose(stamp)
         if at_frame is None:
             return
-        if self.last_frame_stamp and stamp - self.last_frame_stamp > 450_000_000:
-            self.mission.forget()
         self.last_frame_stamp = stamp
         progress, _, _ = at_frame.relative_to(self.origin)
         try:
@@ -109,7 +107,6 @@ class GateFinishNode(Node):
             reason = self.sensors.readiness(timestamp, self.steady.now().nanoseconds)
         if reason:
             linear = angular = 0.
-            self.mission.forget()
         else:
             linear, angular, reason = self.command(timestamp)
 

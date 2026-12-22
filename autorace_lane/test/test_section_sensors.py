@@ -151,15 +151,15 @@ def test_odometry_that_is_always_late_still_places_scans_and_pictures():
         before = sensors.scan.stamp
         sensors.on_odom(odometry(now - 250 * MS, .001 * step, 0., 0.))
         scans += sensors.scan.stamp != before
-        if step > 12:  # the first scan of the test is older than all that follow
+        if step > 16:  # the first scan of the test is older than all that follow
             assert sensors.readiness(now, now) is None
         picture = sensors.picture(last, now)
         if picture is not None:
             last, _, pose = picture
             seen += 1
-            assert abs(pose.stamp - last) <= 120 * MS
+            assert abs(pose.stamp - last) <= 40 * MS
     assert seen >= 6
-    assert scans >= 6
+    assert scans >= 5
 
 
 def test_camera_fault_matters_only_where_the_camera_is_used():
@@ -167,6 +167,20 @@ def test_camera_fault_matters_only_where_the_camera_is_used():
     sensors.reject_frame()
     assert sensors.readiness(NOW, NOW) == "lane_lost"
     assert sensors.readiness(NOW, NOW, camera=False) is None
+
+
+@pytest.mark.parametrize("gap_ms, step_m, travelled", [
+    (2_500, .25, True),  # the link was lost, the robot drove on at 0.10 m/s
+    (3_000, .30, True),
+    (1_000, .45, False),  # farther than it can drive in that time
+    (3_000, .80, False),
+    (8_000, .30, False),  # the autopilot has stopped the robot long ago: a new origin
+])
+def test_travel_during_a_lost_link_is_counted(gap_ms, step_m, travelled):
+    sensors = make_sensors(False)
+    sensors.on_odom(odometry(NOW - (gap_ms + 50) * MS, 0., 0., 0.))
+    sensors.on_odom(odometry(NOW - 50 * MS, step_m, 0., 0.))
+    assert sensors.odometry[-1].x == pytest.approx(step_m if travelled else 0.)
 
 
 def test_restarted_odometry_is_noticed_by_its_heading_too():

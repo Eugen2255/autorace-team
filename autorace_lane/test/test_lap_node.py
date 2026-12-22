@@ -2,6 +2,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from geometry_msgs.msg import PointStamped
 import numpy as np
 import pytest
 from rclpy.time import Time
@@ -17,7 +18,6 @@ from autorace_lane.parking import ParkingConfig
 from autorace_lane.roadworks import RoadworksConfig
 from autorace_lane.section_sensors import PlanarPose
 from autorace_lane.start_brake import StartBrakeConfig
-from autorace_lane.watchdog import LaneSample
 from block_scan import from_local, lidar_hits
 
 
@@ -32,7 +32,8 @@ def lap():
     node.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
     node.paths = connections()
     node.links = {"to_parking": "parking"}
-    node.lane_sample = None
+    node.forget_lane()
+    node.switch = SimpleNamespace(motors_on=True)
     node.last_time = NOW - 50_000_000
     node.new_lap()
     node.origin = node.first_origin = PlanarPose(0, 0, 0., 0., 0.)
@@ -48,6 +49,7 @@ def lap():
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, 0., 0., 0.)])
     node.sensors.scan.points = np.empty((0, 2))
     node.sensors.readiness.return_value = node.sensors.picture.return_value = None
+    node.sensors.pose_is_due.return_value = False
     node.sensors.pictures, node.sensors.lidar_at = [(NOW, None)], (0., 0.)
     node.readable = Mock(return_value=None)
     return node
@@ -165,16 +167,40 @@ def test_gate_section_gets_each_lane_middle_once(lap):
     raw = PlanarPose(NOW, NOW, GATE[0] - .2 - START[0], GATE[1] - START[1], math.pi)
     lap.sensors.nearest_pose.return_value = raw
     lap.sensors.camera = SimpleNamespace(width=640, height=480)
-    lap.lane_center, lap.lane_row = .5, .565
-    lap.lane_sample = LaneSample(NOW, NOW, True)
+    see_lane(lap, NOW, .5, .565)
+    lap.sensors.pose_is_due.return_value = True  # /odom is late: the middle waits for its pose
+    lap.observe_lane(lap.gate.lane, GATE)
+    lap.gate.lane.observe.assert_not_called()
+    lap.sensors.pose_is_due.return_value = False
     lap.observe_lane(lap.gate.lane, GATE)
     lap.observe_lane(lap.gate.lane, GATE)
     (ahead, left, pose), = [call.args for call in lap.gate.lane.observe.call_args_list]
     assert (ahead, left) == pytest.approx((.3455, 0.), abs=1e-3)
     assert pose == pytest.approx((.2, 0., 0.), abs=1e-9)
-    lap.lane_sample = LaneSample(NOW + 1, NOW, False)
+    see_lane(lap, NOW + 1, None)
     lap.observe_lane(lap.gate.lane, GATE)
     lap.gate.lane.observe.assert_called_once()
+
+
+def test_lane_middles_of_another_section_are_not_used(lap):
+    lap.start_lane.observe = lap.gate.lane.observe = Mock()
+    see_lane(lap, NOW - 1, .5)
+    lap.tick()
+    assert lap.stage() == "start/waiting_green"
+    lap.start.state = "accelerating"
+    lap.observe_lane(lap.start_lane, START)
+    see_lane(lap, NOW, .5)
+    lap.enter("gate")
+    lap.observe_lane(lap.gate.lane, GATE)
+    lap.gate.lane.observe.assert_not_called()
+
+
+def see_lane(node, stamp, center, row=.565):
+    """The detector's message; without a lane its point is not a number."""
+    msg = PointStamped()
+    msg.header.stamp = Time(nanoseconds=stamp).to_msg()
+    msg.point.x, msg.point.y = (math.nan, math.nan) if center is None else (center, row)
+    node.on_center(msg)
 
 
 def drive(node, seconds, until=lambda: False):
@@ -251,6 +277,24 @@ def test_operator_can_start_without_the_signal_once(lap):
     assert not lap.parameters["start_without_signal"]
 
 
+@pytest.mark.parametrize("state", ["accelerating", "stopped"])
+def test_late_request_to_start_without_the_signal_is_forgotten(lap, state):
+    lap.observation = Mock(return_value=None)
+    lap.start.state = state
+    lap.parameters["start_without_signal"] = True
+    lap.tick()
+    assert not lap.parameters["start_without_signal"]
+
+
+def test_disabling_cancels_the_request_to_start_without_the_signal(lap):
+    lap.parameters.update(enabled=False, start_without_signal=True)
+    lap.tick()
+    assert not lap.parameters["start_without_signal"]
+    lap.parameters["start_without_signal"] = True  # given before the robot is enabled
+    lap.tick()
+    assert lap.parameters["start_without_signal"]
+
+
 def test_missed_braking_zone_does_not_stop_the_lap(lap):
     put(lap, "start", START)
     lap.start.state = "accelerating"
@@ -285,11 +329,29 @@ def test_camera_takes_over_when_the_lane_is_seen_again(lap):
     drive(lap, 3.)
     assert lap.by_odometry
     for _ in range(30):
-        lap.lane_sample = LaneSample(lap.time + 40_000_000, lap.time + 40_000_000, True)
-        lap.lane_center = .5
+        see_lane(lap, lap.time, .5)
         drive(lap, .05)
     assert not lap.by_odometry
     assert published(lap)[0] == SPEED["bumps"]
+
+
+@pytest.mark.parametrize("every", [2, 5, 10])
+def test_single_frames_without_the_lane_do_not_stop_the_robot(lap, every):
+    put(lap, "bumps", tuple(lap.paths["bumps"][0, :3]))
+    for tick in range(100):
+        see_lane(lap, lap.time, None if tick % every == 1 else .5)
+        assert drive(lap, .05)[0][0] == SPEED["bumps"]
+    assert not lap.by_odometry
+
+
+def test_lane_seen_now_and_then_is_driven_by_odometry(lap):
+    put(lap, "bumps", tuple(lap.paths["bumps"][0, :3]))
+    commands = []
+    for tick in range(100):
+        see_lane(lap, lap.time, .5 if tick % 16 == 0 else None)  # one good frame in 0.8 s
+        commands += drive(lap, .05)
+    assert lap.by_odometry
+    assert all(linear > 0. for linear, _ in commands[40:])
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -340,6 +402,26 @@ def test_obstacle_beside_the_path_is_passed_closer_after_a_wait(lap):
     assert not any(any(command) for command in drive(lap, 6.))
 
 
+def test_flickering_obstacle_beside_the_path_is_passed_too(lap):
+    x, y, yaw = lap.paths["to_gate"][5, :3]
+    lap.links = {"to_gate": "gate"}
+    put(lap, "to_gate", (x, y, yaw))
+    commands = []
+    for tick in range(120):  # the noise of the lidar puts it into the outline in half of the scans
+        in_track(lap, [(x + .12, y + .124)] if tick % 2 else [])
+        commands += drive(lap, .05)
+    assert all(linear > 0. for linear, _ in commands[70:])
+
+
+@pytest.mark.parametrize("arrived, passes", [(.60, False), (1.40, True)])
+def test_obstacle_is_passed_closely_only_behind_the_barrier(lap, arrived, passes):
+    put(lap, "gate", (GATE[0] - arrived, GATE[1], math.pi))
+    lap.gate.stage, lap.gate.left_at_m = "to_finish", .49
+    in_track(lap, [(GATE[0] - arrived - .12, GATE[1] - .124)])
+    commands = drive(lap, 5.)
+    assert any(any(command) for command in commands) is passes
+
+
 def test_occupied_cell_is_left_again(lap):
     put(lap, "parking", (PARKING[0] + lap.parking_config.near_cell_x_m, PARKING[1], math.pi / 2))
     lap.parking.stage, lap.parking.free_cell = "entering", 0
@@ -370,9 +452,8 @@ def test_robot_put_on_the_start_line_askew_follows_the_lane(lap, placed_deg, asi
         reach = ahead - camera.forward_m
         depth = reach*math.cos(camera.pitch_rad) + camera.height_m*math.sin(camera.pitch_rad)
         down = (camera.height_m*math.cos(camera.pitch_rad) - reach*math.sin(camera.pitch_rad)) / depth
-        lap.lane_center = .5 - camera.focal_width_ratio * (left - camera.lateral_m) / depth
-        lap.lane_row = .5 + down * camera.focal_width_ratio / .75
-        lap.lane_sample = LaneSample(lap.time, lap.time, True)
+        center = .5 - camera.focal_width_ratio * (left - camera.lateral_m) / depth
+        see_lane(lap, lap.time, center, .5 + down * camera.focal_width_ratio / .75)
         lap.sensors.nearest_pose.return_value = raw
         drive(lap, .05)
         if lap.start.state == "stopped":

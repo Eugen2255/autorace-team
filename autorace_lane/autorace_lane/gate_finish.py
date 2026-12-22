@@ -133,6 +133,7 @@ LIDAR_DOUBTED = "the flag is up, the lidar sees something else"
 # On the first centimetres after the start the arm is still far enough to stop again.
 RECHECK_M = .12
 
+BEHIND_AXLE_M = .25  # the rear of the robot with some margin
 MIN_SPEED_MPS = .04  # slower than this the motors may not turn at all
 REACH_M, WIDE_REACH_M, BACK_ON_ROUTE_M = .18, .35, .08
 
@@ -187,11 +188,10 @@ class GateFinish:
         self.index = 0
         self.reach = REACH_M
 
-    def forget(self):
-        """Drop the current observations: the sensors were interrupted."""
-        self.line_estimates.clear()
-        for run in (self.closed, self.opened, self.not_closed, self.arm, self.free):
-            run.clear()
+    def is_past_the_arm(self):
+        """Whether the whole robot has left the barrier behind."""
+        return (self.stage == "to_finish"
+                and self.route[self.index, 4] >= self.config.arm_x_m + BEHIND_AXLE_M)
 
     def watches_the_arm(self, progress):
         """Whether the arm still decides: at the line and on the first centimetres after it."""

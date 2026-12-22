@@ -10,6 +10,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rcl_interfaces.msg import ParameterDescriptor
 
+from .enable_switch import EnableSwitch
 from .watchdog import LaneSample, lane_stop_reason
 
 
@@ -88,6 +89,7 @@ class LaneController(Node):
         })
         self.pid = LanePID(self.config)
         self.declare_parameter("enabled", False)
+        self.switch = EnableSwitch(self)
         self.center_x = None
         self.sample = None
         self.last_ros_now = 0

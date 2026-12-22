@@ -138,13 +138,14 @@ def test_arm_lowered_again_stops_the_robot_behind_the_line(position, points):
     assert gate.mission.stage == "waiting_gate"
 
 
-def test_interrupted_sensors_begin_the_confirmation_again():
+def test_only_a_long_interruption_begins_the_confirmation_again():
     gate = Gate()
     gate.see("closed", FLAG, 2.)
     gate.see("open", seconds=.3)
-    gate.mission.forget()
+    gate.now += 500_000_000
     assert gate.see("open", seconds=.3) is None
-    assert gate.see("open") is not None
+    gate.now += 200_000_000
+    assert gate.see("open", seconds=.2) is not None
 
 
 def test_red_thing_above_the_road_does_not_hide_the_lowered_flag():

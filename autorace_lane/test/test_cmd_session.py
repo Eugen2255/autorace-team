@@ -228,6 +228,25 @@ def test_two_refusals_go_through_hold():
     assert session.on_command(.1, 0., later + 2) == "enable"
 
 
+@pytest.mark.parametrize("mode", [0, HOLD])
+def test_refused_guided_is_requested_again_from_any_mode(mode):
+    """For example, the autopilot does not know its position yet."""
+    session = CommandSession(watch_mode=True)
+    session.on_status(mode, True, 0)
+    for attempt in range(6):
+        t = attempt * (RETRY_NS + 10 * MS)
+        assert session.on_command(.1, 0., t) == "enable"
+        session.on_enabled(False, t + 5 * MS)
+
+
+def test_stop_during_a_refused_attempt_in_manual_does_not_wait_for_hold():
+    session = CommandSession(watch_mode=True)
+    session.on_status(0, True, 0)
+    assert session.on_command(.1, 0., 0) == "enable"
+    assert session.on_command(0., 0., 50 * MS) == "forward"
+    assert session.on_command(.1, 0., 100 * MS) == "enable"
+
+
 def test_stop_of_the_runtime_itself_does_not_block_the_session():
     session = watched()
     assert session.on_command(.1, 0., 100 * MS) == "forward"
@@ -251,7 +270,7 @@ class Robot:
     def __init__(self, phase_ns, latency_ns=50 * MS):
         self.t, self.phase_ns, self.latency_ns = 0, phase_ns, latency_ns
         self.calls = []  # (time, function) of the services on their way
-        self.mode = HOLD
+        self.mode, self.safety_off = HOLD, True
         self.reported, self.reported_at = None, 0
         self.owned = self.waits_for_hold = False
         self.runtime_mode = None
@@ -262,6 +281,7 @@ class Robot:
         node.get_logger = Mock()
         node.get_clock = lambda: SimpleNamespace(now=lambda: Time(nanoseconds=self.t + 10**9))
         node.publisher = SimpleNamespace(publish=self.on_cmd_vel)
+        node.motors_on, node.motors_pub = None, Mock()
         node.mode_type = SimpleNamespace(Request=lambda mode: mode)
         node.mode_client = self.client(self.switch, self.latency_ns)
         node.enable_client = self.client(self.enable, MS)
@@ -319,7 +339,8 @@ class Robot:
                 self.runtime_mode = self.mode
                 self.waits_for_hold &= self.mode != HOLD
                 self.owned &= self.mode == GUIDED
-                self.node.on_status(SimpleNamespace(mode=self.mode, armed=True))
+                self.node.on_status(SimpleNamespace(
+                    mode=self.mode, armed=True, flying=self.safety_off))
             if self.t % (50 * MS) == 0:
                 self.node.on_command(velocity_message(speed, 0., Time(
                     nanoseconds=self.t + 10**9).to_msg()))
@@ -357,3 +378,14 @@ def test_robot_stays_where_the_operator_stopped_it():
     before = robot.driven
     robot.run(5., .1)
     assert robot.driven == before
+
+
+def test_safety_is_reported_to_the_controllers_once():
+    robot = Robot(0)
+    robot.run(1., 0.)
+    robot.safety_off = False
+    robot.run(2., 0.)
+    robot.safety_off = True
+    robot.run(1., 0.)
+    reports = [call.args[0].data for call in robot.node.motors_pub.publish.call_args_list]
+    assert reports == [True, False, True]

@@ -17,7 +17,8 @@ A stop that nobody commanded is one of two kinds. The runtime stops by itself, f
 after a gap in /ap/status: it sends one zero to /ap/cmd_vel first, and the session is opened
 again as soon as Hold is reported. An operator's stop comes without that zero, and control
 then stays off until the controller itself commands a stop. A hardware Safety stop or Disarm
-is never overridden.
+is never overridden. It also ends the run: ~/motors_on turns the controller off, so releasing
+Safety or arming again does not set the robot in motion.
 
 After a silent stream the runtime itself switches to Hold, so an operator's Hold cannot
 be told apart then. Stop a run with enabled:=false, Safety or Disarm, not with Hold.
@@ -32,8 +33,10 @@ from rclpy.clock import Clock, ClockType
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from std_msgs.msg import Bool
 from std_srvs.srv import SetBool
 
+from .enable_switch import LATCHED
 from .guard import velocity_message
 
 
@@ -88,8 +91,13 @@ class CommandSession:
             self.hold_due_ns = now_ns + patience_ns
 
     def end(self, now_ns):
+        if self.state == "active" or self.may_be_guided():
+            self.await_hold(now_ns)
         self.state = "idle"
-        self.await_hold(now_ns)
+
+    def may_be_guided(self):
+        """In every other mode the runtime has no session that Hold would have to end."""
+        return self.mode in (None, GUIDED)
 
     def on_command(self, linear, angular, now_ns):
         """Return "forward", "enable" (enable first, drop this command) or "drop"."""
@@ -121,7 +129,7 @@ class CommandSession:
             self.state = "idle"
             self.next_attempt_ns = now_ns + RETRY_NS
             self.refusals += 1
-            if self.refusals >= REFUSALS_BEFORE_HOLD:
+            if self.refusals >= REFUSALS_BEFORE_HOLD and self.may_be_guided():
                 self.refusals = 0
                 self.await_hold(now_ns, patience_ns=0)
 
@@ -137,7 +145,7 @@ class CommandSession:
 
         Another mode than Guided was chosen by the operator and is left alone.
         """
-        if self.hold_due_ns is None or now_ns < self.hold_due_ns or self.mode not in (None, GUIDED):
+        if self.hold_due_ns is None or now_ns < self.hold_due_ns or not self.may_be_guided():
             return False
         self.hold_due_ns = now_ns + HOLD_PATIENCE_NS
         return True
@@ -179,6 +187,8 @@ class CommandSessionNode(Node):
         self.attempt = 0
         self.enable_started_ns = None
         self.guided_since_ns = None  # when the switch to Guided was accepted, not yet reported
+        self.motors_on = None
+        self.motors_pub = self.create_publisher(Bool, "~/motors_on", LATCHED)
         self.publisher = self.create_publisher(TwistStamped, "/cmd_vel", 1)
         self.create_subscription(TwistStamped, "/cmd_vel_request", self.on_command, 1)
         if output_topic:
@@ -308,6 +318,10 @@ class CommandSessionNode(Node):
             self.mode_client.call_async(self.mode_type.Request(mode=HOLD))
 
     def on_status(self, msg):
+        motors_on = bool(msg.armed and msg.flying)  # Rover reports the released Safety as flying
+        if motors_on != self.motors_on:
+            self.motors_on = motors_on
+            self.motors_pub.publish(Bool(data=motors_on))
         if self.session.on_status(msg.mode, bool(msg.armed), self.now()):
             self.get_logger().warning(
                 f"Autopilot left Guided (mode {msg.mode}) without a commanded stop; "

@@ -1,0 +1,50 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from rclpy.parameter import Parameter
+from std_msgs.msg import Bool
+
+from autorace_lane.enable_switch import EnableSwitch
+
+
+class Controller:
+    def __init__(self, enabled):
+        self.enabled = enabled
+        self.add_on_set_parameters_callback = self.create_subscription = Mock()
+        self.get_logger = Mock()
+        self.switch = EnableSwitch(self)
+
+    def get_parameter(self, name):
+        assert name == "enabled"
+        return SimpleNamespace(value=self.enabled)
+
+    def set_parameters(self, parameters):
+        result = self.switch.check(parameters)
+        if result.successful:
+            self.enabled = parameters[0].value
+        return [result]
+
+    def enable(self):
+        return self.set_parameters([Parameter("enabled", value=True)])[0]
+
+
+def test_released_safety_does_not_start_the_robot_again():
+    controller = Controller(enabled=True)
+    controller.switch.on_motors(Bool(data=False))
+    assert not controller.enabled
+    controller.switch.on_motors(Bool(data=True))
+    assert not controller.enabled
+    assert controller.enable().successful
+    assert controller.enabled
+
+
+def test_robot_is_not_enabled_while_safety_is_on():
+    controller = Controller(enabled=False)
+    controller.switch.on_motors(Bool(data=False))
+    result = controller.enable()
+    assert not result.successful and "Safety" in result.reason
+    assert not controller.enabled
+
+
+def test_without_an_autopilot_the_parameter_works_as_usual():
+    assert Controller(enabled=False).enable().successful
