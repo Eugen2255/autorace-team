@@ -26,6 +26,15 @@ from .section_sensors import SectionSensors, stamp_ns
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason
 
+# Cruise speeds of the full lap, m/s. The single-section launches keep the slower speeds
+# from their YAML files. Between the roadworks blocks the turn rate is the limit, so that
+# section and the way into it stay slow.
+SPEED = {
+    "start": .28, "to_bumps": .18, "bumps": .15, "to_roadworks": .10, "roadworks": .10,
+    "to_parking": .16, "parking_lane": .16, "parking_cell": .12,
+    "to_gate": .18, "gate_approach": .12, "gate_finish": .17,
+}
+
 
 def section_pose(pose, origin):
     x, y = to_local(np.asarray(pose[:2]), *origin)
@@ -50,20 +59,25 @@ class LapController(Node):
             "parking_marker_colors", ["green"], descriptor=ParameterDescriptor(read_only=True)
         ).value)
         self.start = StartBrake(StartBrakeConfig(
+            cruise_mps=SPEED["start"],
             camera_height_m=self.camera.height_m, camera_forward_m=self.camera.forward_m,
             camera_pitch_rad=self.camera.pitch_rad,
             camera_focal_width_ratio=self.camera.focal_width_ratio,
         ))
-        self.pid = LanePID(PIDConfig())
-        self.roadworks = RoadworksConfig()
-        self.parking = Parking(ParkingConfig())
-        self.gate = GateFinish(GateFinishConfig())
+        # The gain stays at its default. Raised along with the speed, it cut the zigzag
+        # corners as soon as the drive was slower than asked.
+        self.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
+        self.roadworks = RoadworksConfig(speed_mps=SPEED["roadworks"])
+        self.parking = Parking(ParkingConfig(
+            travel_mps=SPEED["parking_lane"], parking_mps=SPEED["parking_cell"],
+        ))
+        self.gate = GateFinish(GateFinishConfig(
+            approach_speed_mps=SPEED["gate_approach"], finish_speed_mps=SPEED["gate_finish"],
+        ))
         self.paths = connections()
         self.links = {
-            "to_bumps": ("bumps", .10),
-            "to_roadworks": ("roadworks", .063),
-            "to_parking": ("parking", .10),
-            "to_gate": ("gate", .10),
+            "to_bumps": "bumps", "to_roadworks": "roadworks",
+            "to_parking": "parking", "to_gate": "gate",
         }
         self.phase = "start"
         self.follower = None
@@ -111,7 +125,7 @@ class LapController(Node):
     def enter(self, phase):
         self.phase = phase
         if phase in self.paths:
-            self.follower = PathFollower(self.paths[phase], self.links[phase][1])
+            self.follower = PathFollower(self.paths[phase], SPEED[phase])
         self.last_frame = self.last_scan = 0
 
     def observation(self):
@@ -236,7 +250,7 @@ class LapController(Node):
         if self.phase in self.links:
             linear, angular, status = self.follower.command(pose)
             if status == "arrived":
-                self.enter(self.links[self.phase][0])
+                self.enter(self.links[self.phase])
                 return 0., 0., "transition"
             return linear, angular, status
         if self.phase == "bumps":

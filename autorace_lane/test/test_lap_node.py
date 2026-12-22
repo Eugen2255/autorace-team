@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from rclpy.time import Time
 
-from autorace_lane.lap_node import LapController
+from autorace_lane.lap_node import SPEED, LapController
 from autorace_lane.lap_paths import ROADWORKS, START, connections
 from autorace_lane.roadworks import RoadworksConfig
 from autorace_lane.section_sensors import PlanarPose
@@ -22,7 +22,7 @@ def lap():
     node.start = StartBrake(StartBrakeConfig())
     node.roadworks = RoadworksConfig()
     node.paths = connections()
-    node.links = {"to_parking": ("parking", .10)}
+    node.links = {"to_parking": "parking"}
     node.parking = node.gate = SimpleNamespace(stage="idle")
     node.origin = PlanarPose(0, 0, 0., 0., 0.)
     node.phase, node.time_fault = "start", False
@@ -47,7 +47,7 @@ def test_section_change_keeps_the_robot_moving(lap):
     finish = (ROADWORKS[0] - lap.roadworks.finish_m, ROADWORKS[1], math.pi)
     linear, _, status = lap.command(finish, NOW, NOW, .05)
     assert lap.phase == "to_parking"
-    assert (linear, status) == (.10, "forwarding")
+    assert (linear, status) == (SPEED["to_parking"], "forwarding")
 
 
 @pytest.mark.parametrize("travel, state", [(0., "waiting_green"), (.50, "accelerating")])
