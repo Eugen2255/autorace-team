@@ -1,0 +1,258 @@
+{
+  "short_stops": [
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184",
+      "stop_s": 0.05,
+      "mode_change_s": 0.02,
+      "stayed_put": 26,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184",
+      "stop_s": 0.05,
+      "mode_change_s": 0.05,
+      "stayed_put": 22,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184",
+      "stop_s": 0.1,
+      "mode_change_s": 0.05,
+      "stayed_put": 4,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184",
+      "stop_s": 0.2,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.05,
+      "mode_change_s": 0.02,
+      "stayed_put": 0,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.05,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.1,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 40
+    },
+    {
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.2,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.05,
+      "mode_change_s": 0.02,
+      "stayed_put": 7,
+      "trials": 14
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.05,
+      "mode_change_s": 0.05,
+      "stayed_put": 5,
+      "trials": 14
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.1,
+      "mode_change_s": 0.05,
+      "stayed_put": 5,
+      "trials": 14
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.2,
+      "mode_change_s": 0.02,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.2,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.25,
+      "mode_change_s": 0.02,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.25,
+      "mode_change_s": 0.05,
+      "stayed_put": 1,
+      "trials": 14
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184",
+      "stop_s": 0.3,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 30
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.05,
+      "mode_change_s": 0.02,
+      "stayed_put": 0,
+      "trials": 25
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.05,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 25
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.1,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 25
+    },
+    {
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "code": "41d4184 with the trial cure",
+      "stop_s": 0.25,
+      "mode_change_s": 0.05,
+      "stayed_put": 0,
+      "trials": 25
+    }
+  ],
+  "topic_gaps": [
+    {
+      "topic": "/ap/status",
+      "silent_s": 2.0,
+      "system": "ROS 2 Humble, ardupilot_msgs",
+      "drives_on_after": false,
+      "watched_s": 12
+    },
+    {
+      "topic": "/ap/status",
+      "silent_s": 1.4,
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "drives_on_after": false,
+      "watched_s": 14
+    },
+    {
+      "topic": "/ap/time",
+      "silent_s": 0.9,
+      "system": "ROS 2 Lyrical, message stand-ins",
+      "drives_on_after": false,
+      "watched_s": 14
+    }
+  ],
+  "laps_through_runtime": [
+    {
+      "code": "41d4184",
+      "runtime_limits_v_w_dv_dw": [
+        0.3,
+        0.8,
+        0.25,
+        3.0
+      ],
+      "first": "left",
+      "occupied": "left",
+      "outcome": "stuck",
+      "travelled_m": 0.018,
+      "drove_for_s": 0.4,
+      "stood_until_the_end_of_the_recording_s": 72.8
+    },
+    {
+      "code": "41d4184 with the trial cure",
+      "runtime_limits_v_w_dv_dw": [
+        0.3,
+        0.8,
+        0.25,
+        3.0
+      ],
+      "first": "left",
+      "occupied": "left",
+      "outcome": "finished",
+      "finish_after_green_s": 194.6,
+      "stop_after_green_s": 197.5,
+      "first_gate_to_stop_s": 12.5,
+      "stale_frame_stops": 25,
+      "brake_zone_clearance_m": 0.0202,
+      "parking_clearance_m": 0.1448,
+      "gate_stop_line_gap_m": 0.0534,
+      "finish_gap_m": 0.109,
+      "min_lane_clearance_m": 0.05,
+      "lane_or_station_touch_samples": 0,
+      "min_obstacle_clearance_m": 0.06,
+      "obstacle_touch_samples": 0
+    }
+  ],
+  "detector_queue_age_ms": [
+    {
+      "camera_fps": 15,
+      "extra_computing_ms": 70,
+      "queue": 5,
+      "median": 375,
+      "max": 419
+    },
+    {
+      "camera_fps": 15,
+      "extra_computing_ms": 70,
+      "queue": 1,
+      "median": 109,
+      "max": 151
+    },
+    {
+      "camera_fps": 30,
+      "extra_computing_ms": 30,
+      "queue": 5,
+      "median": 186,
+      "max": 211
+    },
+    {
+      "camera_fps": 30,
+      "extra_computing_ms": 30,
+      "queue": 1,
+      "median": 55,
+      "max": 80
+    }
+  ]
+}
