@@ -14,6 +14,12 @@ from .camera_model import CameraModel
 @dataclass(frozen=True)
 class GateFinishConfig:
     approach_limit_m: float = .495
+    # Near edge of the stop line in the section frame, from the track model. No other line
+    # crosses this lane, so a line seen up to stop_line_search_m away from there is this one.
+    stop_line_m: float = .621
+    stop_line_search_m: float = .25
+    # The middle of the lane seen farther than this from the expected one is a wrong reading.
+    lane_search_m: float = .15
     stop_standoff_m: float = .135
     approach_speed_mps: float = .092
     finish_speed_mps: float = .105
@@ -29,27 +35,26 @@ class GateFinishConfig:
             raise ValueError("The stop and finish must lie ahead of the U-turn interconnection")
 
 
+# The stop line is 38 mm thick. The strokes of the word painted 13 cm before it are 10 mm
+# thick, and close to the camera they merge into a white band too.
+MIN_LINE_THICKNESS_M = .02
+
+
 def stop_line_distance(bgr, camera=CameraModel()):
     """Project the nearest edge of a wide white transverse marking."""
     h, w = bgr.shape[:2]
     top = int(.55 * h)
     roi = bgr[top:int(.98 * h), int(.27 * w):int(.73 * w)]
     white = cv2.inRange(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), (0, 0, 220), (179, 45, 255))
-    full = (white != 0).mean(axis=1) >= .75
-    indices = np.flatnonzero(full)
-    if not len(indices) or indices[-1] >= len(full) - 2:
-        return None
-    edge = indices[-1]
-    if np.count_nonzero(full[max(0, edge-7):edge+1]) < 6:
-        return None
-    focal = camera.focal_width_ratio * w
-    ray = (edge + top + .5 - h / 2) / focal
-    sine, cosine = math.sin(camera.pitch_rad), math.cos(camera.pitch_rad)
-    down = sine + ray * cosine
-    if down <= 0:
-        return None
-    distance = camera.forward_m + camera.height_m * (cosine - ray * sine) / down
-    return distance if .11 <= distance <= .67 else None
+    rows = np.flatnonzero((white != 0).mean(axis=1) >= .75)
+    for band in reversed(np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)):
+        if len(band) < 6 or band[-1] >= len(white) - 2:
+            continue
+        near, far = (camera.road_point(.5, (row + top + .5) / h, h / w)
+                     for row in (band[-1], band[0]))
+        if near and far and far[0] - near[0] >= MIN_LINE_THICKNESS_M:
+            return near[0] if .11 <= near[0] <= .67 else None
+    return None
 
 
 def gate_position(bgr):
@@ -96,13 +101,28 @@ def final_route(config):
     ))
 
 
+# Spread of the lane middle seen by the camera, and what is expected before it is seen:
+# the lane axis within 10 cm and 3 degrees of the estimated one.
+LANE_SIGMA_M = .01
+LANE_PRIOR = np.diag((1 / .10**2, 1 / .05**2))
+
+
 class GateFinish:
+    """Drive the last section in the frame of the lane that the camera sees.
+
+    The estimated place has drifted by now. The middle of the straight lane before the gate
+    gives the axis of the section, and the stop line gives the progress along it.
+    """
+
     def __init__(self, config):
         self.config = config
         self.stage = "approach"
         self.line_estimates = deque(maxlen=3)
         self.line_seen = self.closed_seen = False
         self.stop_progress = config.approach_limit_m
+        self.shift = 0.  # correction of the progress by the stop line
+        self.lane_information, self.lane_sum = LANE_PRIOR.copy(), np.zeros(2)
+        self.axis = (0., 0.)  # offset and slope of the lane axis in the estimated frame
         self.stopped_ns = None
         self.open_stamps = deque(maxlen=3)
         self.route = final_route(config)
@@ -111,16 +131,16 @@ class GateFinish:
     def observe(self, distance, position, progress, stamp):
         if self.stage not in ("approach", "waiting_gate"):
             return
-        if distance is not None and .575 <= progress + distance <= .67:
+        c = self.config
+        if distance is not None and abs(progress + distance - c.stop_line_m) <= c.stop_line_search_m:
             self.line_estimates.append(progress + distance)
             if len(self.line_estimates) == self.line_estimates.maxlen and (
                 max(self.line_estimates) - min(self.line_estimates) <= .027
             ):
                 self.line_seen = True
                 if self.stage == "approach":
-                    self.stop_progress = min(
-                        self.config.approach_limit_m, median(self.line_estimates) - self.config.stop_standoff_m
-                    )
+                    self.shift = c.stop_line_m - median(self.line_estimates)
+                    self.stop_progress = min(c.approach_limit_m, c.stop_line_m - c.stop_standoff_m)
         else:
             self.line_estimates.clear()
         if self.stage != "waiting_gate":
@@ -133,6 +153,28 @@ class GateFinish:
             if self.open_stamps and stamp - self.open_stamps[-1] > 420_000_000:
                 self.open_stamps.clear()
             self.open_stamps.append(stamp)
+
+    def observe_lane(self, ahead, left, pose):
+        """Take in the middle of the lane, seen ahead and to the left of the stated pose."""
+        if self.stage not in ("approach", "waiting_gate"):
+            return
+        x, y, yaw = pose
+        cosine, sine = math.cos(yaw), math.sin(yaw)
+        along, across = x + cosine*ahead - sine*left, y + sine*ahead + cosine*left
+        if abs(across) > self.config.lane_search_m:
+            return
+        row = np.array([1., along])
+        self.lane_information += np.outer(row, row) / LANE_SIGMA_M**2
+        self.lane_sum += row * across / LANE_SIGMA_M**2
+        self.axis = tuple(np.linalg.solve(self.lane_information, self.lane_sum))
+
+    def aligned(self, pose):
+        """Pose in the frame of the lane: y = 0 is its middle, the stop line is at stop_line_m."""
+        offset, slope = self.axis
+        turn = math.atan(slope)
+        cosine, sine = math.cos(turn), math.sin(turn)
+        x, y = pose[0], pose[1] - offset
+        return cosine*x + sine*y + self.shift, cosine*y - sine*x, math.remainder(pose[2] - turn, math.tau)
 
     def angular(self, yaw, heading, curvature, speed, cross_error):
         correction = 2.6 * math.remainder(heading - yaw, math.tau) - 5.5 * cross_error
@@ -158,7 +200,7 @@ class GateFinish:
         return speed, self.angular(yaw, target_yaw, curvature, speed, cross_error), "forwarding"
 
     def command(self, pose, now):
-        x, y, yaw = pose
+        x, y, yaw = self.aligned(pose)
         c = self.config
         if self.stage == "approach":
             remaining = self.stop_progress - x
@@ -180,4 +222,4 @@ class GateFinish:
             return 0., 0., "waiting_gate"
         if self.stage == "finished":
             return 0., 0., "finished"
-        return self.route_command(pose)
+        return self.route_command((x, y, yaw))

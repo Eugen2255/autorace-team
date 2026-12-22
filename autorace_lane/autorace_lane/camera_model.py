@@ -20,6 +20,20 @@ class CameraModel:
         if self.height_m <= 0 or self.focal_width_ratio <= 0 or not 0 < self.pitch_rad < math.pi / 2:
             raise ValueError("Camera height, focal ratio and downward pitch must be positive")
 
+    def road_point(self, u, v, aspect):
+        """Road point (metres ahead and to the left of base_link) seen at the image fractions u, v.
+
+        aspect is the image height / width. Return None at or above the horizon.
+        """
+        down = (v - .5) * aspect / self.focal_width_ratio
+        sine, cosine = math.sin(self.pitch_rad), math.cos(self.pitch_rad)
+        drop = sine + down * cosine
+        if drop <= 0:
+            return None
+        depth = self.height_m / drop
+        return (self.forward_m + depth * (cosine - down * sine),
+                self.lateral_m - depth * (u - .5) / self.focal_width_ratio)
+
 
 # ROS parameter name for each CameraModel field; the lane detector uses the same names.
 CAMERA_PARAMETERS = {

@@ -8,7 +8,7 @@ import numpy as np
 START = (-1.42, -1.74, 0.)
 ROADWORKS = (.23, 1.72, math.pi)
 PARKING = (-1.72, .035, 0.)
-GATE = (0., -.905, math.pi)
+GATE = (0., -.88, math.pi)  # the middle of the lane to the gate
 
 
 def path_from(start, pieces, spacing=.008):
@@ -50,20 +50,21 @@ def roadworks_entry():
 
 def parking_to_gate():
     cx, rx, skew = .62, .52, -.06
+    ry = (PARKING[1] - GATE[1]) / 2
     upper = path_from((-.26, .035, 0.), ((cx+.26, 0.),))
     angle = np.linspace(0., math.pi, 192)
     xy = np.column_stack((
         cx + rx*np.sin(angle) + skew*(1-np.cos(angle))/2,
-        .035 - .47*(1-np.cos(angle)),
+        PARKING[1] - ry*(1-np.cos(angle)),
     ))
     dx = rx*np.cos(angle) + skew*np.sin(angle)/2
-    dy = -.47*np.sin(angle)
+    dy = -ry*np.sin(angle)
     ddx = -rx*np.sin(angle) + skew*np.cos(angle)/2
-    ddy = -.47*np.cos(angle)
+    ddy = -ry*np.cos(angle)
     curvature = (dx*ddy - dy*ddx) / (dx*dx + dy*dy)**1.5
     progress = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
     turn = np.column_stack((xy, np.arctan2(dy, dx), curvature, progress+upper[-1, 4]))
-    lower = path_from((cx+skew, -.905, -math.pi), ((cx+skew, 0.),))[1:]
+    lower = path_from((cx+skew, GATE[1], -math.pi), ((cx+skew, 0.),))[1:]
     lower[:, 4] += turn[-1, 4]
     return np.vstack((upper, turn[1:], lower))
 

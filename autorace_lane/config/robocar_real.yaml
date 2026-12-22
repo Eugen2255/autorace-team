@@ -20,6 +20,9 @@ autorace_lap:
     # The regulations allow a blue, green or white marker on the occupied cell.
     # Keep only the colour used on the track once it is known.
     parking_marker_colors: ["green", "blue", "white"]
+    # The lidar corrects the odometry by the three roadworks blocks. Set to false if the blocks
+    # on the track do not stand where they do in the simulator.
+    correct_by_blocks: true
 
 # Used with camera_driver:=v4l2_camera. 640 x 480 is the size measured on the robot
 # (about 30 Hz on 22 December 2026) and the size recognition was tuned on in the simulator.

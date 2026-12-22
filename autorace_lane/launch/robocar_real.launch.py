@@ -31,6 +31,7 @@ RECORDED_TOPICS = [
     "/ap/status", "/lane_detector/center", "/lane_guard/status",
     "/autorace_lap/stage", "/autorace_lap/status", "/autorace_lap/signal",
     "/autorace_lap/first_block", "/autorace_lap/free_cell", "/autorace_lap/barrier",
+    "/autorace_lap/correction",
 ]
 
 

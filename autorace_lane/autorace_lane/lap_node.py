@@ -18,11 +18,12 @@ from std_msgs.msg import String
 from .controller import LanePID, PIDConfig
 from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
 from .guard import velocity_message
+from .landmarks import find_place
 from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
 from .camera_model import declare_camera
 from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors
 from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
-from .section_sensors import SectionSensors, stamp_ns
+from .section_sensors import PlanarPose, SectionSensors, stamp_ns
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance, signal_color
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason
 
@@ -35,10 +36,23 @@ SPEED = {
     "to_gate": .18, "gate_approach": .12, "gate_finish": .17,
 }
 
+# Share of the error seen in one scan that is corrected at once. The lidar gives ten scans
+# a second, so the place settles within a second and the noise averages out.
+CORRECTION_GAIN = .3
+
 
 def section_pose(pose, origin):
     x, y = to_local(np.asarray(pose[:2]), *origin)
     return x, y, math.remainder(pose[2] - origin[2], math.tau)
+
+
+def origin_for(raw, place):
+    """Odometry pose of the start line, given the place on the track that belongs to raw."""
+    yaw = raw.yaw - (place[2] - START[2])
+    dx, dy = place[0] - START[0], place[1] - START[1]
+    cosine, sine = math.cos(yaw), math.sin(yaw)
+    return PlanarPose(raw.stamp, raw.received, raw.x - (cosine*dx - sine*dy),
+                      raw.y - (sine*dx + cosine*dy), yaw)
 
 
 class LapController(Node):
@@ -49,6 +63,11 @@ class LapController(Node):
         # (needed when the IMU message carries no orientation).
         use_imu_heading = self.declare_parameter(
             "use_imu_heading", True, descriptor=ParameterDescriptor(read_only=True)
+        ).value
+        # Correct the drift of the odometry by the roadworks blocks. Switch it off if the
+        # blocks on the real track do not stand where they do in the simulator.
+        self.correct_by_blocks = self.declare_parameter(
+            "correct_by_blocks", True, descriptor=ParameterDescriptor(read_only=True)
         ).value
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=use_imu_heading)
@@ -73,6 +92,7 @@ class LapController(Node):
         ))
         self.gate = GateFinish(GateFinishConfig(
             approach_speed_mps=SPEED["gate_approach"], finish_speed_mps=SPEED["gate_finish"],
+            arc_radius_m=(GATE[1] - START[1]) / 2,
         ))
         self.paths = connections()
         self.links = {
@@ -81,9 +101,10 @@ class LapController(Node):
         }
         self.phase = "start"
         self.follower = None
-        self.origin = self.lane_sample = self.lane_center = None
+        self.origin = self.first_origin = None
+        self.lane_sample = self.lane_center = self.lane_row = None
         self.first_block = self.braked_ns = None
-        self.last_frame = self.last_scan = self.last_time = 0
+        self.last_frame = self.last_scan = self.last_match = self.last_lane = self.last_time = 0
         self.block_votes = deque(maxlen=3)
         self.time_fault = False
         self.reported = {}
@@ -91,7 +112,8 @@ class LapController(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.outputs = {
             name: self.create_publisher(String, "~/" + name, latched)
-            for name in ("stage", "status", "signal", "first_block", "free_cell", "barrier")
+            for name in ("stage", "status", "signal", "first_block", "free_cell", "barrier",
+                         "correction")
         }
         self.create_subscription(PointStamped, "/lane_detector/center", self.on_center, 1)
         self.create_timer(.05, self.tick, clock=self.steady)
@@ -111,16 +133,32 @@ class LapController(Node):
             return
         valid = 0 <= msg.point.x <= 1 and 0 <= msg.point.y <= 1
         self.lane_center = msg.point.x if valid else None
+        self.lane_row = msg.point.y
         self.lane_sample = LaneSample(stamp, self.steady.now().nanoseconds, valid)
 
-    def global_pose(self, pose):
-        x, y, yaw = pose.relative_to(self.origin)
+    def global_pose(self, pose, origin=None):
+        x, y, yaw = pose.relative_to(origin or self.origin)
         return x + START[0], y + START[1], yaw
 
     def survey_points(self, anchor):
         origin = self.origin
         points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw) + START[:2]
         return to_local(points, *anchor)
+
+    def correct_place(self, raw):
+        """Move the estimated place towards the one that fits the roadworks blocks in the scan."""
+        scan = self.sensors.scan
+        if not self.correct_by_blocks or scan.stamp == self.last_match:
+            return
+        self.last_match = scan.stamp
+        place = self.global_pose(raw)
+        fix = find_place(self.survey_points((0., 0., 0.)), place, self.first_block, self.roadworks)
+        if fix is None:
+            return
+        place = np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw]))
+        self.origin = origin_for(raw, place)
+        x, y, yaw = section_pose(place, self.global_pose(raw, self.first_origin))
+        self.status("correction", f"{x:+.2f} m ahead, {y:+.2f} m left, {math.degrees(yaw):+.0f} deg")
 
     def enter(self, phase):
         self.phase = phase
@@ -222,8 +260,21 @@ class LapController(Node):
             return 0., 0., "transition"
         return linear, angular, "parking"
 
+    def observe_lane(self):
+        """Pass a new lane middle from the camera on to the gate section."""
+        sample = self.lane_sample
+        if sample is None or not sample.valid or sample.stamp_ns == self.last_lane:
+            return
+        self.last_lane = sample.stamp_ns
+        at_frame = self.sensors.nearest_pose(sample.stamp_ns)
+        image = self.sensors.camera
+        point = self.camera.road_point(self.lane_center, self.lane_row, image.height / image.width)
+        if at_frame is not None and point is not None:
+            self.gate.observe_lane(*point, section_pose(self.global_pose(at_frame), GATE))
+
     def gate_command(self, pose, now):
         if self.gate.stage in ("approach", "waiting_gate"):
+            self.observe_lane()
             sample = self.observation()
             if sample is not None:
                 image, frame_pose, stamp = sample
@@ -297,7 +348,8 @@ class LapController(Node):
         else:
             raw = self.sensors.odometry[-1]
             if self.origin is None:
-                self.origin = raw
+                self.origin = self.first_origin = raw
+            self.correct_place(raw)
             pose = self.global_pose(raw)
             try:
                 linear, angular, reason = self.command(pose, now, wall, dt)

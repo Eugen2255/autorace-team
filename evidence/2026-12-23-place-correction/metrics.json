@@ -1,0 +1,467 @@
+{
+  "laps": [
+    {
+      "label": "without correction, left",
+      "code": "5131937",
+      "odometry": "distance +2 %, turns +0.5 %, heading +4 deg per lap",
+      "outcome": "stuck:roadworks:obstacle_in_sweep",
+      "strict_check": "Incomplete lap: stuck:roadworks:obstacle_in_sweep",
+      "first": "left",
+      "occupied": "left",
+      "stopped_at_pose": [
+        -0.9533,
+        1.7963
+      ],
+      "min_obstacle_clearance_m": 0.0284,
+      "green_to_stop_s": 128.1,
+      "place_error": {
+        "start": {
+          "end_m": 0.056,
+          "end_deg": 0.29,
+          "max_m": 0.0561,
+          "max_deg": 0.29
+        },
+        "to_bumps": {
+          "end_m": 0.0658,
+          "end_deg": 0.94,
+          "max_m": 0.068,
+          "max_deg": 1.06
+        },
+        "bumps": {
+          "end_m": 0.0397,
+          "end_deg": 2.0,
+          "max_m": 0.086,
+          "max_deg": 2.58
+        },
+        "to_roadworks": {
+          "end_m": 0.042,
+          "end_deg": 2.04,
+          "max_m": 0.0425,
+          "max_deg": 2.37
+        },
+        "roadworks": {
+          "end_m": 0.0648,
+          "end_deg": 2.47,
+          "max_m": 0.0648,
+          "max_deg": 3.37
+        }
+      }
+    },
+    {
+      "label": "with correction, left",
+      "code": "this commit",
+      "odometry": "distance +2 %, turns +0.5 %, heading +4 deg per lap",
+      "outcome": "finished",
+      "strict_check": "Station clearance failed",
+      "first": "left",
+      "occupied": "left",
+      "selected": "right",
+      "samples": 4400,
+      "sim_time_s": 174.698,
+      "peak_speed_mps": 0.28,
+      "brake_zone_clearance_m": 0.0129,
+      "bump_max_z_m": [
+        0.0119,
+        0.0126
+      ],
+      "parking_clearance_m": 0.145,
+      "gate_stop_line_gap_m": 0.053,
+      "gate_stationary_s": 2.16,
+      "finish_gap_m": 0.1048,
+      "min_lane_clearance_m": 0.054,
+      "lane_or_station_touch_samples": 0,
+      "min_obstacle_clearance_m": 0.06,
+      "obstacle_touch_samples": 0,
+      "max_pose_step_m": 0.0112,
+      "worst_clearance_pose": [
+        68.24,
+        -0.86254,
+        1.65687
+      ],
+      "green_to_stop_s": 169.2,
+      "place_error": {
+        "start": {
+          "end_m": 0.056,
+          "end_deg": 0.29,
+          "max_m": 0.056,
+          "max_deg": 0.29
+        },
+        "to_bumps": {
+          "end_m": 0.0659,
+          "end_deg": 0.95,
+          "max_m": 0.068,
+          "max_deg": 0.98
+        },
+        "bumps": {
+          "end_m": 0.0036,
+          "end_deg": 0.1,
+          "max_m": 0.0847,
+          "max_deg": 2.06
+        },
+        "to_roadworks": {
+          "end_m": 0.001,
+          "end_deg": 0.33,
+          "max_m": 0.0062,
+          "max_deg": 0.62
+        },
+        "roadworks": {
+          "end_m": 0.0024,
+          "end_deg": 0.36,
+          "max_m": 0.0054,
+          "max_deg": 0.78
+        },
+        "to_parking": {
+          "end_m": 0.0085,
+          "end_deg": 0.43,
+          "max_m": 0.0115,
+          "max_deg": 0.93
+        },
+        "parking": {
+          "end_m": 0.0009,
+          "end_deg": 0.0,
+          "max_m": 0.015,
+          "max_deg": 1.31
+        },
+        "to_gate": {
+          "end_m": 0.0124,
+          "end_deg": 0.66,
+          "max_m": 0.0255,
+          "max_deg": 0.86
+        },
+        "gate": {
+          "end_m": 0.0008,
+          "end_deg": 1.46,
+          "max_m": 0.0304,
+          "max_deg": 1.5
+        }
+      }
+    },
+    {
+      "label": "with correction, right",
+      "code": "this commit",
+      "odometry": "distance -2 %, turns -0.5 %, heading -4 deg per lap",
+      "outcome": "finished",
+      "strict_check": "passed",
+      "first": "right",
+      "occupied": "right",
+      "selected": "left",
+      "samples": 4430,
+      "sim_time_s": 175.864,
+      "peak_speed_mps": 0.28,
+      "brake_zone_clearance_m": 0.0156,
+      "bump_max_z_m": [
+        0.0116,
+        0.0126
+      ],
+      "parking_clearance_m": 0.1429,
+      "gate_stop_line_gap_m": 0.0533,
+      "gate_stationary_s": 2.16,
+      "finish_gap_m": 0.1073,
+      "min_lane_clearance_m": 0.0462,
+      "lane_or_station_touch_samples": 0,
+      "min_obstacle_clearance_m": 0.064,
+      "obstacle_touch_samples": 0,
+      "max_pose_step_m": 0.0112,
+      "worst_clearance_pose": [
+        59.84,
+        -0.13443,
+        1.6287
+      ],
+      "green_to_stop_s": 170.6,
+      "place_error": {
+        "start": {
+          "end_m": 0.0565,
+          "end_deg": 0.29,
+          "max_m": 0.0565,
+          "max_deg": 0.29
+        },
+        "to_bumps": {
+          "end_m": 0.0667,
+          "end_deg": 0.97,
+          "max_m": 0.0692,
+          "max_deg": 1.17
+        },
+        "bumps": {
+          "end_m": 0.0015,
+          "end_deg": 0.02,
+          "max_m": 0.0668,
+          "max_deg": 2.35
+        },
+        "to_roadworks": {
+          "end_m": 0.0009,
+          "end_deg": 0.29,
+          "max_m": 0.0037,
+          "max_deg": 0.55
+        },
+        "roadworks": {
+          "end_m": 0.0004,
+          "end_deg": 0.16,
+          "max_m": 0.0046,
+          "max_deg": 0.67
+        },
+        "to_parking": {
+          "end_m": 0.0122,
+          "end_deg": 0.04,
+          "max_m": 0.0122,
+          "max_deg": 0.7
+        },
+        "parking": {
+          "end_m": 0.0126,
+          "end_deg": 0.45,
+          "max_m": 0.0198,
+          "max_deg": 1.2
+        },
+        "to_gate": {
+          "end_m": 0.0072,
+          "end_deg": 0.31,
+          "max_m": 0.0305,
+          "max_deg": 0.72
+        },
+        "gate": {
+          "end_m": 0.0038,
+          "end_deg": 1.49,
+          "max_m": 0.035,
+          "max_deg": 1.76
+        }
+      }
+    },
+    {
+      "label": "with correction, left",
+      "code": "this commit",
+      "odometry": "exact",
+      "outcome": "finished",
+      "strict_check": "passed",
+      "first": "left",
+      "occupied": "left",
+      "selected": "right",
+      "samples": 4392,
+      "sim_time_s": 174.356,
+      "peak_speed_mps": 0.28,
+      "brake_zone_clearance_m": 0.0264,
+      "bump_max_z_m": [
+        0.0126,
+        0.0126
+      ],
+      "parking_clearance_m": 0.1446,
+      "gate_stop_line_gap_m": 0.0547,
+      "gate_stationary_s": 2.16,
+      "finish_gap_m": 0.1079,
+      "min_lane_clearance_m": 0.054,
+      "lane_or_station_touch_samples": 0,
+      "min_obstacle_clearance_m": 0.06,
+      "obstacle_touch_samples": 0,
+      "max_pose_step_m": 0.0112,
+      "worst_clearance_pose": [
+        67.68,
+        -0.86178,
+        1.6557
+      ],
+      "green_to_stop_s": 169.0,
+      "place_error": {
+        "start": {
+          "end_m": 0.0,
+          "end_deg": 0.0,
+          "max_m": 0.0001,
+          "max_deg": 0.0
+        },
+        "to_bumps": {
+          "end_m": 0.0027,
+          "end_deg": 0.0,
+          "max_m": 0.0027,
+          "max_deg": 0.44
+        },
+        "bumps": {
+          "end_m": 0.0028,
+          "end_deg": 0.18,
+          "max_m": 0.014,
+          "max_deg": 0.55
+        },
+        "to_roadworks": {
+          "end_m": 0.003,
+          "end_deg": 0.28,
+          "max_m": 0.0053,
+          "max_deg": 0.78
+        },
+        "roadworks": {
+          "end_m": 0.0009,
+          "end_deg": 0.23,
+          "max_m": 0.005,
+          "max_deg": 0.69
+        },
+        "to_parking": {
+          "end_m": 0.0064,
+          "end_deg": 0.75,
+          "max_m": 0.0118,
+          "max_deg": 0.92
+        },
+        "parking": {
+          "end_m": 0.0015,
+          "end_deg": 0.0,
+          "max_m": 0.0081,
+          "max_deg": 1.57
+        },
+        "to_gate": {
+          "end_m": 0.0079,
+          "end_deg": 0.1,
+          "max_m": 0.0081,
+          "max_deg": 0.65
+        },
+        "gate": {
+          "end_m": 0.0012,
+          "end_deg": 0.07,
+          "max_m": 0.0117,
+          "max_deg": 0.59
+        }
+      }
+    },
+    {
+      "label": "with correction, right",
+      "code": "this commit",
+      "odometry": "exact",
+      "outcome": "finished",
+      "strict_check": "passed",
+      "first": "right",
+      "occupied": "right",
+      "selected": "left",
+      "samples": 4490,
+      "sim_time_s": 178.269,
+      "peak_speed_mps": 0.28,
+      "brake_zone_clearance_m": 0.0298,
+      "bump_max_z_m": [
+        0.0126,
+        0.0126
+      ],
+      "parking_clearance_m": 0.1449,
+      "gate_stop_line_gap_m": 0.0537,
+      "gate_stationary_s": 2.16,
+      "finish_gap_m": 0.1085,
+      "min_lane_clearance_m": 0.05,
+      "lane_or_station_touch_samples": 0,
+      "min_obstacle_clearance_m": 0.064,
+      "obstacle_touch_samples": 0,
+      "max_pose_step_m": 0.0112,
+      "worst_clearance_pose": [
+        62.36,
+        -0.36941,
+        1.65373
+      ],
+      "green_to_stop_s": 172.8,
+      "place_error": {
+        "start": {
+          "end_m": 0.0,
+          "end_deg": 0.0,
+          "max_m": 0.0001,
+          "max_deg": 0.0
+        },
+        "to_bumps": {
+          "end_m": 0.0026,
+          "end_deg": 0.0,
+          "max_m": 0.0027,
+          "max_deg": 0.38
+        },
+        "bumps": {
+          "end_m": 0.0031,
+          "end_deg": 0.11,
+          "max_m": 0.0116,
+          "max_deg": 0.52
+        },
+        "to_roadworks": {
+          "end_m": 0.0003,
+          "end_deg": 0.35,
+          "max_m": 0.0034,
+          "max_deg": 0.5
+        },
+        "roadworks": {
+          "end_m": 0.001,
+          "end_deg": 0.28,
+          "max_m": 0.0045,
+          "max_deg": 0.62
+        },
+        "to_parking": {
+          "end_m": 0.0009,
+          "end_deg": 0.33,
+          "max_m": 0.0079,
+          "max_deg": 0.53
+        },
+        "parking": {
+          "end_m": 0.0008,
+          "end_deg": 0.04,
+          "max_m": 0.017,
+          "max_deg": 1.15
+        },
+        "to_gate": {
+          "end_m": 0.005,
+          "end_deg": 0.17,
+          "max_m": 0.0079,
+          "max_deg": 0.39
+        },
+        "gate": {
+          "end_m": 0.0008,
+          "end_deg": 0.01,
+          "max_m": 0.0096,
+          "max_deg": 0.6
+        }
+      }
+    }
+  ],
+  "gate_section": {
+    "outcome": "finished",
+    "poses": 1032,
+    "measured_wait_s": 2.16,
+    "movements_while_waiting": 0,
+    "max_abs_held_speed_mps": 0.0,
+    "stop_line_gap_m": 0.0534,
+    "open_seen_s": 8.655,
+    "release_s": 8.825,
+    "resumed_s": 8.868,
+    "exit_max_abs_speed_mps": 0.0,
+    "finish_gap_m": 0.109,
+    "finish_hold_s": 1.08,
+    "min_lane_clearance_m": 0.06,
+    "lane_touch_samples": 0,
+    "final_pose": [
+      -1.0546,
+      -1.73837,
+      -0.00318
+    ]
+  },
+  "model": {
+    "laps_per_level": 30,
+    "lidar": "450 rays, 15 mm noise, scan 50 ms late, blocks misplaced by 10 mm (one sigma)",
+    "levels": {
+      "small": {
+        "one_sigma": {
+          "distance_percent": 0.5,
+          "heading_deg_per_lap": 1.0,
+          "turns_percent": 0.25,
+          "start_side_m": 0.005,
+          "start_heading_deg": 0.25
+        },
+        "clean_without_correction": 21,
+        "clean_with_correction": 30
+      },
+      "medium": {
+        "one_sigma": {
+          "distance_percent": 1.0,
+          "heading_deg_per_lap": 2.0,
+          "turns_percent": 0.5,
+          "start_side_m": 0.01,
+          "start_heading_deg": 0.5
+        },
+        "clean_without_correction": 5,
+        "clean_with_correction": 30
+      },
+      "large": {
+        "one_sigma": {
+          "distance_percent": 2.0,
+          "heading_deg_per_lap": 4.0,
+          "turns_percent": 1.0,
+          "start_side_m": 0.015,
+          "start_heading_deg": 1.0
+        },
+        "clean_without_correction": 0,
+        "clean_with_correction": 27
+      }
+    }
+  }
+}
