@@ -27,7 +27,7 @@ from .watchdog import usable_orientation
 COMMAND_TOPIC = "/cmd_vel"
 COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
 # Tools that only listen: a bag recorder and "ros2 topic echo/hz" never move the robot.
-PASSIVE_NODES = ("rosbag2_recorder", "_ros2cli")
+PASSIVE_NODES = ("rosbag2_recorder", "_ros2cli", "run_log")
 
 
 def camera(msg):

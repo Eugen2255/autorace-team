@@ -31,7 +31,7 @@ RECORDED_TOPICS = [
     "/ap/status", "/lane_detector/center", "/lane_guard/status",
     "/autorace_lap/stage", "/autorace_lap/status", "/autorace_lap/signal",
     "/autorace_lap/first_block", "/autorace_lap/free_cell", "/autorace_lap/barrier",
-    "/autorace_lap/correction",
+    "/autorace_lap/correction", "/rosout",
 ]
 
 
@@ -85,6 +85,10 @@ def generate_launch_description():
             "bag_dir", default_value=os.path.expanduser(f"~/autorace_bags/run-{stamp}"),
         ),
         DeclareLaunchArgument(
+            "run_log", default_value="true", choices=["true", "false"],
+            description="Write stages, stop reasons and warnings to <bag_dir>.log",
+        ),
+        DeclareLaunchArgument(
             "robot_params", default_value=config("robocar_real.yaml"),
             description="Camera model, parking marker colours and camera driver settings",
         ),
@@ -131,6 +135,13 @@ def generate_launch_description():
                 package="autorace_lane", executable="lane_guard", output="screen",
                 condition=when(mode, "lane"),
                 parameters=[LaunchConfiguration("guard_params"), WALL_CLOCK],
+            ),
+            # Here, so that it hears the controllers' own commands. It only listens.
+            Node(
+                package="autorace_lane", executable="run_log", output="screen",
+                condition=IfCondition(LaunchConfiguration("run_log")),
+                parameters=[WALL_CLOCK, {"run": ParameterValue(
+                    LaunchConfiguration("bag_dir"), value_type=str)}],
             ),
         ]),
         Node(

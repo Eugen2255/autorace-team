@@ -55,6 +55,7 @@ setup(
             "turn_controller = autorace_lane.turn_controller:main",
             "inspect_frames = autorace_lane.inspect_frames:main",
             "cmd_session = autorace_lane.cmd_session:main",
+            "run_log = autorace_lane.run_log:main",
             "check_robocar_sensors = autorace_lane.check_robocar_sensors:main",
         ],
     },

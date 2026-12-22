@@ -96,7 +96,9 @@ def recorded_command(monkeypatch, distro):
 def test_recording_names_topics_the_way_each_distro_accepts(monkeypatch):
     words, defaults = recorded_command(monkeypatch, "lyrical")
     assert words[words.index("--topics") + 1] == "<arg>/compressed"
+    assert "/rosout" in words  # the runtime reports its refusals only there
     assert defaults["use_imu_heading"] == "false"
+    assert defaults["run_log"] == "true"
     humble, _ = recorded_command(monkeypatch, "humble")
     assert humble == [word for word in words if word != "--topics"]
 
@@ -112,6 +114,6 @@ def test_command_path_requires_a_stamped_subscriber_and_at_most_one_publisher():
     assert not command_path([session, endpoint("teleop")], [runtime])["pass"]
     assert not command_path([session], [endpoint("twist_only", "geometry_msgs/msg/Twist")])["pass"]
     # A recorder or "ros2 topic echo" listens to /cmd_vel but does not drive.
-    listeners = [endpoint("rosbag2_recorder"), endpoint("_ros2cli_4242")]
+    listeners = [endpoint("rosbag2_recorder"), endpoint("_ros2cli_4242"), endpoint("run_log")]
     assert not command_path([session], listeners)["pass"]
     assert command_path([session], [*listeners, runtime])["pass"]
