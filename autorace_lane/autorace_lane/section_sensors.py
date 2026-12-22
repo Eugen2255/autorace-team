@@ -212,6 +212,10 @@ class SectionSensors:
         if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
             return
         pose = self.nearest_pose(stamp)
+        if pose is None and self.scan is not None and self.scan.points is not None:
+            # /odom is late. Keep the previous scan until it is too old: a stop here
+            # would end the runtime's control session.
+            return
         points = None
         if pose is not None:
             try:

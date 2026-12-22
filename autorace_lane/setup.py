@@ -21,6 +21,7 @@ setup(
             "config/parking_2026.yaml",
             "config/gate_finish_2026.yaml",
             "config/robocar_real.yaml",
+            "config/camera_buffer.xml",
         ]),
         (f"share/{package_name}/launch", [
             "launch/lane_detector.launch.py",

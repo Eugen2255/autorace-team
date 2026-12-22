@@ -192,6 +192,25 @@ ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 17 --odom-head
 
 На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true`. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`.
 
+**Установка на Orange Pi (Ubuntu 22.04, Humble).** Симулятор на роботе не нужен, поэтому его пакет `robot_bringup` пропускаем:
+
+```bash
+source /opt/ros/humble/setup.bash
+sudo apt install ros-humble-v4l2-camera ros-humble-compressed-image-transport
+cd ~/autorace_ws
+rosdep install --from-paths src/autorace-team --ignore-src --rosdistro humble -y \
+  --skip-keys "ament_python robot_bringup"
+colcon build --symlink-install --packages-select autorace_lane
+source ~/ardu_ws/install/setup.bash   # ardupilot_msgs и robocar_runtime
+source ~/autorace_ws/install/setup.bash
+```
+
+У `ros2 topic echo` в Humble нет ключа `--timeout` из руководства курса. Вместо него пишите `timeout 5 ros2 topic echo ...`. [Что проверено на Humble](../evidence/2026-12-23-humble-check/README.md)
+
+**Пределы runtime.** `robocar_runtime` 0.1.1 пропускает не больше 0,10 м/с и 0,30 рад/с. С ними круг в симуляторе занимает 268 с при лимите 240 с. С пределами 0,30 м/с, 0,80 рад/с и 3 рад/с² он занимает 182 с. [Как поднять пределы](../evidence/2026-12-23-humble-check/README.md#как-поднять-пределы-на-роботе)
+
+**Запуск:**
+
 ```bash
 ros2 launch autorace_lane robocar_real.launch.py camera_driver:=v4l2_camera record:=true  # полный круг
 ros2 launch autorace_lane robocar_real.launch.py mode:=lane camera_driver:=v4l2_camera   # только удержание полосы
@@ -206,11 +225,11 @@ ros2 launch autorace_lane robocar_real.launch.py mode:=lane camera_driver:=v4l2_
 
 **Сессия управления.** Runtime завершает сессию на нулевой команде и после 0,3 с без команд, а следующее движение требует Guided и нового `/robocar/enable_control`. Поэтому контроллеры публикуют в `/cmd_vel_request`, а нода `cmd_session` пересылает команды в `/cmd_vel`. Перед первой ненулевой командой после остановки она вызывает `/ap/mode_switch` (режим 15, Guided) и `/robocar/enable_control`. Нули на светофоре, в зоне торможения, перед стройкой, на парковке и у шлагбаума завершают сессию, а следующее движение снова её включает. На стыках участков контроллер ноль не публикует, чтобы не включать управление лишний раз. Команды движения старше 0,3 с и команды с `NaN` нода отбрасывает. Если автопилот сам выходит из Guided (кнопка оператора, защитный Hold runtime), `cmd_session` не включает управление, пока контроллер сам не остановится. Останавливать заезд следует командой `ros2 param set /autorace_lap enabled false`, кнопкой Safety или Disarm. Режим `Hold` для этого не подходит: после паузы в командах runtime сам уходит в `Hold`, и нода не отличит его от решения оператора. Вызов `/robocar/enable_control false` при движущемся контроллере не гарантирует остановку. Для отладки без посредника есть `session_manager:=false`.
 
-**Камера.** С `camera_driver:=v4l2_camera` запуск поднимает драйвер `v4l2_camera` (пакет `ros-lyrical-v4l2-camera`), который публикует `/camera/image_raw` и `/camera/camera_info`. Устройство, формат и размер кадра (640 × 480) задаются в [config/robocar_real.yaml](config/robocar_real.yaml). Если камера запускается отдельно, оставьте `camera_driver:=none` и укажите её топик в `image_topic`.
+**Камера.** С `camera_driver:=v4l2_camera` запуск поднимает драйвер `v4l2_camera` (на Lyrical это пакет `ros-lyrical-v4l2-camera`), который публикует `/camera/image_raw` и `/camera/camera_info`. Устройство, формат и размер кадра (640 × 480) задаются в [config/robocar_real.yaml](config/robocar_real.yaml). Если камера запускается отдельно, оставьте `camera_driver:=none` и укажите её топик в `image_topic`. В окне драйвера тогда нужен увеличенный буфер, иначе часть кадров теряется: `export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix --share autorace_lane)/config/camera_buffer.xml`.
 
 **Модель камеры и маркер парковки.** В `robocar_real.yaml` одна модель камеры для детектора полосы, зоны торможения, парковки и стоп-линии: `camera_height_m`, `camera_forward_m`, `camera_lateral_m`, `camera_pitch_rad` и `camera_focal_width_ratio` (fx / ширина кадра из `camera_info`). Сейчас там значения симулятора: их нужно заменить измеренными. Цвет маркера занятой клетки задаёт `parking_marker_colors`. По регламенту он синий, зелёный или белый, поэтому по умолчанию разрешены все три; оставьте только цвет на трассе. Засчитывается лишь вертикальное пятно не ниже половины 200-миллиметрового маркера, так что плоские линии разметки того же цвета не мешают. Пороги HSV для синего и белого пока не проверены на реальных кадрах.
 
-**Запись.** С `record:=true` запуск пишет MCAP в `~/autorace_bags/run-<время>`: сжатый кадр камеры, `/scan`, `/odom`, IMU, TF, команды до и после `cmd_session`, `/ap/status` и состояния контроллеров. Сжатый кадр требует пакета `ros-lyrical-compressed-image-transport`. На Humble установите ещё `ros-humble-rosbag2-storage-mcap`; список топиков запуск передаёт в том виде, который принимает эта версия.
+**Запись.** С `record:=true` запуск пишет MCAP в `~/autorace_bags/run-<время>`: сжатый кадр камеры, `/scan`, `/odom`, IMU, TF, команды до и после `cmd_session`, `/ap/status` и состояния контроллеров. Сжатый кадр требует пакета `compressed-image-transport` для вашей версии ROS. Список топиков запуск передаёт в том виде, который принимает эта версия.
 
 Перед включением движения выполните [пассивную проверку датчиков](#пассивная-проверка-датчиков-robocar).
 

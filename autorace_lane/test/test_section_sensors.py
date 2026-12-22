@@ -4,9 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.time import Time
-from sensor_msgs.msg import Image, Imu
+from sensor_msgs.msg import Image, Imu, LaserScan
 
 from autorace_lane.section_sensors import SectionSensors, imu_heading
 
@@ -102,3 +103,38 @@ def test_odometry_restart_keeps_position_and_heading_without_imu():
     pose = sensors.odometry[-1]
     assert (pose.x, pose.y, pose.yaw) == pytest.approx((1., 2.02, north))
     sensors.logger.warning.assert_called_once()
+
+
+def sensors_with_a_good_scan():
+    sensors = make_sensors(False)
+    mount = TransformStamped()
+    mount.transform.rotation.w = 1.
+    sensors.tf = Mock(lookup_transform=Mock(return_value=mount))
+    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
+    sensors.on_image(stamped(frame, NOW - 10 * MS))
+    sensors.on_odom(odometry(NOW - 250 * MS, 0., 0., 0.))
+    sensors.on_scan(laser_scan(NOW - 240 * MS))
+    assert sensors.readiness(NOW, NOW) is None
+    return sensors
+
+
+def laser_scan(stamp, blind_deg=0):
+    scan = LaserScan(angle_min=-math.pi, angle_max=math.pi - math.tau / 360,
+                     angle_increment=math.tau / 360, range_min=.03, range_max=12.)
+    scan.ranges = [math.nan] * blind_deg + [2.] * (360 - blind_deg)
+    return stamped(scan, stamp)
+
+
+def test_late_odometry_keeps_the_previous_scan_until_it_is_too_old():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_scan(laser_scan(NOW - 100 * MS))  # the last pose is 150 ms older
+    assert sensors.readiness(NOW, NOW) is None
+    later = NOW + 170 * MS
+    assert sensors.readiness(later, later) == "stale_scan"
+
+
+def test_blind_scan_stops_the_robot_at_once():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_odom(odometry(NOW - 110 * MS, 0., 0., 0.))
+    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=40))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"

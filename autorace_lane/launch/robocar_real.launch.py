@@ -95,6 +95,8 @@ def generate_launch_description():
             output="screen", condition=when(LaunchConfiguration("camera_driver"), "v4l2_camera"),
             parameters=[robot_params, WALL_CLOCK],
             remappings=[("image_raw", image_topic), ("camera_info", "/camera/camera_info")],
+            # Humble knows only this name; Lyrical uses it too, with a deprecation warning.
+            additional_env={"FASTRTPS_DEFAULT_PROFILES_FILE": config("camera_buffer.xml")},
         ),
         Node(
             package="autorace_lane", executable="lane_detector", output="screen",

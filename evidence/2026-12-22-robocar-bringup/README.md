@@ -100,7 +100,7 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 
 Проверяли [коммит 043b885](https://github.com/Eugen2255/autorace-team/tree/043b885). Пакет собрался в контейнере ROS 2 Lyrical, все 146 штатных тестов прошли. Сценарии с командами и датчиками воспроизвели отдельно на тестовых кадрах, синтетических сообщениях и имитации сервисов. Поведение привода на этих сценариях ещё предстоит проверить на стенде. Совместимость с Humble оценили по исходникам ROS 2.
 
-**Состояние на 23 декабря.** Отмеченные пункты исправлены и покрыты тестами, полный круг в Gazebo после правок пройден. На роботе и на Humble эти правки ещё не запускали.
+**Состояние на 23 декабря.** Отмеченные пункты исправлены и покрыты тестами, полный круг в Gazebo после правок пройден. На Humble правки проверены в контейнере, на роботе их ещё не запускали. [Проверка на Humble](../2026-12-23-humble-check/README.md)
 
 ### 1. Управление приводом
 
@@ -121,8 +121,8 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 
 ### 4. Сборка и запись под ROS 2 Humble
 
-- [ ] **Проверить зависимости на чистой установке.** В манифесте указан `tf2_ros`, Python-модуль поставляет `tf2_ros_py`. Добавить явную зависимость и проверить импорт в `lane_guard`, `autorace_lap` и `check_robocar_sensors`. [package.xml](../../autorace_lane/package.xml#L22) · [Пакет Python для Humble](https://github.com/ros2/geometry2/blob/humble/tf2_ros_py/package.xml) Зависимость добавлена, осталась чистая установка.
-- [ ] **Исправить запись при `record:=true`.** Запуск передаёт `--topics`, а Humble принимает имена топиков позиционно. Проверить короткую запись в Humble и Lyrical через `ros2 bag info` и убедиться, что в MCAP есть сообщения ожидаемых топиков. [robocar_real.launch.py](../../autorace_lane/launch/robocar_real.launch.py#L134-L139) · [Парсер Humble](https://github.com/ros2/rosbag2/blob/humble/ros2bag/ros2bag/verb/record.py) · [Парсер Lyrical](https://github.com/ros2/rosbag2/blob/lyrical/ros2bag/ros2bag/verb/record.py) Запуск исправлен, запись на Lyrical проверена, на Humble осталась.
+- [x] **Проверить зависимости на чистой установке.** В манифесте указан `tf2_ros`, Python-модуль поставляет `tf2_ros_py`. Добавить явную зависимость и проверить импорт в `lane_guard`, `autorace_lap` и `check_robocar_sensors`. [package.xml](../../autorace_lane/package.xml#L22) · [Пакет Python для Humble](https://github.com/ros2/geometry2/blob/humble/tf2_ros_py/package.xml) Проверено в чистом контейнере Humble. `rosdep` нужно запускать с `--skip-keys "ament_python robot_bringup"`.
+- [x] **Исправить запись при `record:=true`.** Запуск передаёт `--topics`, а Humble принимает имена топиков позиционно. Проверить короткую запись в Humble и Lyrical через `ros2 bag info` и убедиться, что в MCAP есть сообщения ожидаемых топиков. [robocar_real.launch.py](../../autorace_lane/launch/robocar_real.launch.py#L134-L139) · [Парсер Humble](https://github.com/ros2/rosbag2/blob/humble/ros2bag/ros2bag/verb/record.py) · [Парсер Lyrical](https://github.com/ros2/rosbag2/blob/lyrical/ros2bag/ros2bag/verb/record.py) Запись проверена на обеих версиях.
 
 ### 5. Стенд и полигон
 
@@ -134,6 +134,7 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 - [ ] Проверить изоляцию командного ROS-домена, калибровку камеры и направление `laser_frame` на физическом роботе.
 - [ ] Поднять и проверить одометрию `/odom` и связанное дерево TF. По ней теперь определяется курс: ориентация из `/ap/imu/experimental/data` для этого не годится, в [Rover 4.7.2](https://github.com/ArduPilot/ardupilot/blob/Rover-4.7.2/libraries/AP_DDS/AP_DDS_Client.cpp) она записана в осях NED и в другом порядке полей. Поверните робота на 90° и сравните с курсом в `/odom`: в симуляторе ошибка 16° к концу зигзага не дала контроллеру перейти к стройке.
 - [ ] Записать `/scan` на полигоне и посмотреть `widest_blind_arc_deg` в `check_robocar_sensors`. Драйвер STL‑19P пишет `NaN` там, где луч не вернулся. При слепой зоне шире 10° контроллер не поедет.
+- [ ] Поднять пределы `robocar_runtime`: из архива курса он пропускает только 0,10 м/с и 0,30 рад/с, и круг занимает 268 с. [Что изменить](../2026-12-23-humble-check/README.md#как-поднять-пределы-на-роботе)
 - [ ] Прочитать `CRUISE_SPEED`, `CRUISE_THROTTLE` и `MOT_THR_MAX` на Pixhawk. С пробными значениями курса 0,1 / 35 / 40 потолок скорости около 0,11 м/с, а на старте контроллер просит 0,28 м/с. В симуляторе с таким потолком круг занимает 231 с из 240 с, а бонус за разгон теряется. [Замеры](../2026-12-23-lap-speed/README.md)
 - [ ] Проверить аппаратный Safety и останов при потере связи или устаревании кадра, затем записать проезд короткого участка.
 - [ ] Сверить конфигурацию для сдачи со стеком курса Ubuntu 26.04 и ROS 2 Lyrical. Замеры этого отчёта сняты на Jammy и Humble.

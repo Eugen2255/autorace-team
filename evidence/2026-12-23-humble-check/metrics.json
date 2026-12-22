@@ -1,0 +1,113 @@
+[
+  {
+    "label": "right, shipped limits",
+    "runtime_limits_v_w_dv_dw": [
+      0.1,
+      0.3,
+      0.25,
+      0.75
+    ],
+    "braking_window_starts_after_s": 0.2,
+    "finish_after_green_s": 267.6,
+    "stop_after_green_s": 271.2,
+    "first_gate_to_stop_s": 27.6,
+    "max_command_at_pixhawk": [
+      0.1,
+      0.3
+    ],
+    "hold_switches": 55,
+    "first": "right",
+    "occupied": "right",
+    "selected": "left",
+    "samples": 6932,
+    "peak_speed_mps": 0.1,
+    "brake_zone_clearance_m": 0.0285,
+    "bump_max_z_m": [
+      0.0126,
+      0.0126
+    ],
+    "parking_clearance_m": 0.141,
+    "gate_stop_line_gap_m": 0.0523,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1108,
+    "min_lane_clearance_m": 0.0495,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.0339,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.0041
+  },
+  {
+    "label": "right, raised limits",
+    "runtime_limits_v_w_dv_dw": [
+      0.3,
+      0.8,
+      0.25,
+      3.0
+    ],
+    "braking_window_starts_after_s": 0.2,
+    "finish_after_green_s": 181.8,
+    "stop_after_green_s": 184.8,
+    "first_gate_to_stop_s": 10.4,
+    "max_command_at_pixhawk": [
+      0.28,
+      0.8
+    ],
+    "hold_switches": 41,
+    "first": "right",
+    "occupied": "right",
+    "selected": "left",
+    "samples": 4771,
+    "peak_speed_mps": 0.28,
+    "brake_zone_clearance_m": 0.0239,
+    "bump_max_z_m": [
+      0.0126,
+      0.0126
+    ],
+    "parking_clearance_m": 0.1402,
+    "gate_stop_line_gap_m": 0.0534,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1098,
+    "min_lane_clearance_m": 0.034,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.048,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.0112
+  },
+  {
+    "label": "left, raised limits",
+    "runtime_limits_v_w_dv_dw": [
+      0.3,
+      0.8,
+      0.25,
+      3.0
+    ],
+    "braking_window_starts_after_s": 0.35,
+    "finish_after_green_s": 182.0,
+    "stop_after_green_s": 184.3,
+    "first_gate_to_stop_s": 9.8,
+    "max_command_at_pixhawk": [
+      0.28,
+      0.8
+    ],
+    "hold_switches": 43,
+    "first": "left",
+    "occupied": "left",
+    "selected": "right",
+    "samples": 4759,
+    "peak_speed_mps": 0.28,
+    "brake_zone_clearance_m": 0.0197,
+    "bump_max_z_m": [
+      0.0126,
+      0.0126
+    ],
+    "parking_clearance_m": 0.1474,
+    "gate_stop_line_gap_m": 0.0533,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1122,
+    "min_lane_clearance_m": 0.038,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.052,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.0112
+  }
+]
