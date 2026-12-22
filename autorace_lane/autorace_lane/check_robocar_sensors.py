@@ -26,8 +26,10 @@ from .watchdog import usable_orientation
 
 COMMAND_TOPIC = "/cmd_vel"
 COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
-# Tools that only listen: a bag recorder and "ros2 topic echo/hz" never move the robot.
-PASSIVE_NODES = ("rosbag2_recorder", "_ros2cli", "run_log")
+# The nodes that turn commands into motion, on the robot and in the simulator. Any other
+# subscriber, such as a recorder or "ros2 topic echo", only listens.
+DRIVERS = ("robocar_runtime", "cmd_vel_adapter")
+RUNTIME_SCAN_FRAME = "laser_frame"  # robocar_runtime refuses to drive on any other
 
 
 def camera(msg):
@@ -105,7 +107,7 @@ def command_path(publishers, subscriptions):
                       for entry in endpoints)
 
     receivers = [entry for entry in subscriptions if entry.topic_type == COMMAND_TYPE
-                 and not entry.node_name.startswith(PASSIVE_NODES)]
+                 and entry.node_name in DRIVERS]
     return {
         "pass": bool(receivers) and len(publishers) <= 1
         and all(entry.topic_type == COMMAND_TYPE for entry in publishers),
@@ -162,6 +164,8 @@ def main():
         observed = {topic: check.summary(now_ns) for topic, check in checks.items()}
         scan_frame = observed["/scan"].get("frame")
         tf_ok = bool(scan_frame) and tf.can_transform("base_link", scan_frame, Time())
+        if not args.use_sim_time and scan_frame != RUNTIME_SCAN_FRAME:
+            observed["/scan"].update({"pass": False, "expected_frame": RUNTIME_SCAN_FRAME})
         command = command_path(node.get_publishers_info_by_topic(COMMAND_TOPIC),
                                node.get_subscriptions_info_by_topic(COMMAND_TOPIC))
         ready = all(info["pass"] for info in observed.values()) and tf_ok and command["pass"]

@@ -74,8 +74,8 @@ def block_centres(first_side, config):
     return np.column_stack((x + cosine*along - sine*across, y + sine*along + cosine*across))
 
 
-def face_offsets(points, centres, robot):
-    """Offset of each point to the nearest block face that is turned to the robot.
+def face_offsets(points, centres, lidar):
+    """Offset of each point to the nearest block face that is turned to the lidar.
 
     Return the distances, the offsets, a mask of the offset components that count (along
     a face a point may slide freely, past its end it may not) and the block numbers.
@@ -86,7 +86,7 @@ def face_offsets(points, centres, robot):
     block = np.zeros(len(points), dtype=int)
     for number, centre in enumerate(centres):
         local = points - centre
-        towards = robot - centre
+        towards = lidar - centre
         for axis, other in ((0, 1), (1, 0)):
             if abs(towards[axis]) <= BLOCK_HALF_M[axis]:
                 continue
@@ -113,12 +113,14 @@ def around_the_blocks(points, config):
             & (across <= BLOCK_OFFSET_M + BLOCK_HALF_M[1] + GATES_M[0]))
 
 
-def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=False):
+def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=False,
+                 lidar=(0., 0.)):
     """Fit the blocks to the lidar points around the roadworks, or return None.
 
     The points are track coordinates computed from the estimated place (x, y, yaw).
     The match starts from that place moved by guess. At the first look the layout is
-    still a guess too, so both blocks nearest to the entry must be in sight.
+    still a guess too, so both blocks nearest to the entry must be in sight. The lidar is
+    given in the frame of the robot: from there it is seen which faces a block shows.
     """
     centres = block_centres(first_side, config)
     robot = np.asarray(place[:2], dtype=float)
@@ -127,7 +129,10 @@ def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=F
     for gate in GATES_M:
         cosine, sine = math.cos(turn), math.sin(turn)
         arm = (around - robot) @ np.array([[cosine, sine], [-sine, cosine]])
-        distance, offsets, counts, block = face_offsets(robot + shift + arm, centres, robot + shift)
+        yaw = place[2] + turn
+        eye = (robot[0] + shift[0] + math.cos(yaw)*lidar[0] - math.sin(yaw)*lidar[1],
+               robot[1] + shift[1] + math.sin(yaw)*lidar[0] + math.cos(yaw)*lidar[1])
+        distance, offsets, counts, block = face_offsets(robot + shift + arm, centres, np.array(eye))
         used = distance <= gate
         if np.count_nonzero(used) < MIN_POINTS:
             return None
@@ -159,16 +164,16 @@ def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=F
     return Fix(float(shift[0]), float(shift[1]), float(turn), int(found), found / len(around), rms)
 
 
-def find_place(points, place, first_side, config):
+def find_place(points, place, first_side, config, lidar=(0., 0.)):
     """Match the known block layout, or the better of the two while it is not known."""
     centres = np.vstack([block_centres(side, config) for side in (1, -1)])
     if np.hypot(*(centres - place[:2]).T).min() > MAX_RANGE_M:
         return None
     if first_side:
-        return match_blocks(points, place, first_side, config)
+        return match_blocks(points, place, first_side, config, lidar=lidar)
     best = None
     for guess in SEARCH_M:
-        fixes = [match_blocks(points, place, side, config, guess, first_look=True)
+        fixes = [match_blocks(points, place, side, config, guess, first_look=True, lidar=lidar)
                  for side in (1, -1)]
         best = max(filter(None, (best, *fixes)), key=lambda fix: fix.score, default=None)
         if best is not None and best.clear:

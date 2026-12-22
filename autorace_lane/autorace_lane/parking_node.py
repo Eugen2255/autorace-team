@@ -15,7 +15,7 @@ from std_msgs.msg import String
 
 from .guard import velocity_message
 from .camera_model import declare_camera
-from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, marker_colors
+from .parking import Parking, ParkingConfig, camera_occupied, lidar_occupied, lidar_votes, marker_colors
 from .roadworks import obstacle_in_sweep, to_local
 from .section_sensors import SectionSensors
 
@@ -40,6 +40,7 @@ class ParkingNode(Node):
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=True)
         self.bridge = CvBridge()
         self.mission = Parking(self.config)
+        self.reported_cell = None
         self.origin = self.last_status = self.last_stage = None
         self.last_vote_frame = self.last_vote_scan = self.last_now = 0
         self.time_reset = False
@@ -72,9 +73,9 @@ class ParkingNode(Node):
                                      self.camera, self.marker_colors)
         except (CvBridgeError, cv2.error, ValueError, TypeError):
             visual = None
-        self.mission.observe(visual, lidar_occupied(points, self.config))
-        if self.mission.free_cell is not None:
-            self.cell_pub.publish(String(data=("left", "right")[self.mission.free_cell]))
+        self.mission.observe_camera(visual)
+        self.mission.observe_lidar(lidar_occupied(points, self.config),
+                                   lidar_votes(points, self.config))
 
     def command(self, now):
         pose = self.sensors.odometry[-1]
@@ -86,6 +87,9 @@ class ParkingNode(Node):
         if self.mission.stage == "selecting":
             self.confirm_cell()
         linear, angular = self.mission.command((x, y, yaw), now)
+        if self.mission.free_cell != self.reported_cell:
+            self.reported_cell = self.mission.free_cell
+            self.cell_pub.publish(String(data=("left", "right")[self.reported_cell]))
         points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)
         if (linear or angular) and obstacle_in_sweep(points, linear, angular):
             return 0., 0., "obstacle_in_sweep"

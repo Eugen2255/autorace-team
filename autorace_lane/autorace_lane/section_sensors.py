@@ -64,15 +64,20 @@ class LaserObservation:
 # Wheel odometry that moves farther between two samples than the robot can drive
 # (0.40 m/s limit) has jumped, e.g. a restarted odometry source. Such a step is
 # not travel: the fused pose is kept and integration resumes from the new sample.
+# The robot stops when the odometry is silent, so a longer gap brings no more travel.
 MAX_WHEEL_SPEED_MPS = .60
-MAX_WHEEL_GAP_S = .50
+MAX_TURN_RPS = 1.5
+MAX_WHEEL_GAP_S = .30
 WHEEL_JUMP_MARGIN_M = .02
+WHEEL_JUMP_MARGIN_RAD = .10
 
 
 def is_jump(last, raw):
     step = math.hypot(raw.x - last.x, raw.y - last.y)
     elapsed = min(max((raw.stamp - last.stamp) / 1e9, 0.), MAX_WHEEL_GAP_S)
-    return step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
+    turn = abs(math.remainder(raw.yaw - last.yaw, math.tau))
+    return (step > MAX_WHEEL_SPEED_MPS * elapsed + WHEEL_JUMP_MARGIN_M
+            or turn > MAX_TURN_RPS * elapsed + WHEEL_JUMP_MARGIN_RAD)
 
 
 class AnchoredOdometry:
@@ -131,6 +136,9 @@ class SectionSensors:
         self.clock = node.get_clock()
         self.imu = deque(maxlen=64)
         self.odometry = deque(maxlen=32)
+        # Pictures and scans that may be newer than the odometry: on the robot it comes late.
+        self.pictures = deque(maxlen=8)
+        self.late_scans = deque(maxlen=5)
         self.clear()
         self.tf = Buffer(node=node)
         self.listener = TransformListener(self.tf, node)
@@ -142,8 +150,11 @@ class SectionSensors:
 
     def clear(self):
         self.camera = self.frame = self.scan = None
+        self.lidar_at = 0., 0.  # in base_link
         self.odometry.clear()
         self.imu.clear()
+        self.pictures.clear()
+        self.late_scans.clear()
         self.track = HeadingOdometry() if self.use_imu_heading else AnchoredOdometry()
 
     def ros_now(self):
@@ -157,10 +168,25 @@ class SectionSensors:
             complete = (msg.width > 0 and msg.height > 0 and msg.step > 0
                         and len(msg.data) == msg.height * msg.step)
             self.frame = LaneSample(stamp, self.steady.now().nanoseconds, complete)
+            if complete:
+                self.pictures.append((stamp, msg))
 
     def reject_frame(self):
         """Mark the current frame unreadable: the robot waits for the next good one."""
         self.frame = replace(self.frame, valid=False)
+
+    def picture(self, after, now):
+        """The newest fresh picture taken later than the given stamp, whose pose is known.
+
+        Return its stamp, message and pose, or None.
+        """
+        for stamp, msg in reversed(self.pictures):
+            if stamp <= after or now - stamp > CAMERA_MAX_AGE_NS:
+                return None
+            pose = self.nearest_pose(stamp)
+            if pose is not None:
+                return stamp, msg, pose
+        return None
 
     def on_imu(self, msg):
         stamp = stamp_ns(msg.header.stamp)
@@ -199,6 +225,8 @@ class SectionSensors:
             self.logger.warning(
                 f"Wheel odometry jumped to ({p.x:.3f}, {p.y:.3f}); keeping the fused pose")
         self.odometry.append(pose)
+        while self.late_scans and self.take_scan(self.late_scans[0]):
+            self.late_scans.popleft()
 
     def nearest_pose(self, stamp):
         if not self.odometry:
@@ -211,26 +239,37 @@ class SectionSensors:
         latest = None if self.scan is None else self.scan.stamp
         if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
             return
-        pose = self.nearest_pose(stamp)
-        if pose is None and self.scan is not None and self.scan.points is not None:
-            # /odom is late. Keep the previous scan until it is too old: a stop here
+        if self.take_scan(msg):
+            self.late_scans.clear()
+        else:
+            # /odom is late. The previous scan serves until its own age limit: a stop here
             # would end the runtime's control session.
-            return
-        points = None
-        if pose is not None:
-            try:
-                mount = self.tf.lookup_transform("base_link", msg.header.frame_id, Time()).transform
-            except TransformException:
-                pass
-            else:
-                base = laser_points(msg, mount.translation.x, mount.translation.y, yaw_of(mount.rotation))
-                if base is not None:
-                    points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
-        self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, points)
+            self.late_scans.append(msg)
 
-    def readiness(self, now, wall):
+    def take_scan(self, msg):
+        """Place the scan by the odometry; return False if its pose is not known yet."""
+        stamp = stamp_ns(msg.header.stamp)
+        pose = self.nearest_pose(stamp)
+        if pose is None:
+            # A scan older than the odometry has missed its pose for good.
+            return bool(self.odometry) and stamp < self.odometry[-1].stamp
+        points = None
+        try:
+            mount = self.tf.lookup_transform("base_link", msg.header.frame_id, Time()).transform
+        except TransformException:
+            pass
+        else:
+            self.lidar_at = mount.translation.x, mount.translation.y
+            base = laser_points(msg, *self.lidar_at, yaw_of(mount.rotation))
+            if base is not None:
+                points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
+        self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, points)
+        return True
+
+    def readiness(self, now, wall, camera=True):
+        """Why the robot must not drive now, or None; the camera counts only where it is used."""
         reason = lane_stop_reason(self.frame, now, wall, CAMERA_MAX_AGE_NS, 700_000_000)
-        if reason:
+        if reason and camera:
             return reason
         if self.scan is None or self.scan.points is None:
             return "scan_unavailable"

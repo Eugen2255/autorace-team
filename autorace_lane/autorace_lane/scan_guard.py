@@ -19,14 +19,15 @@ class ScanSample:
 
 
 def longest_blind_arc(unusable, increment_rad):
-    """Return the widest run of consecutive unusable rays, wrapping around the scan."""
+    """Return the widest run of consecutive unusable rays, wrapping around a full scan."""
     unusable = np.asarray(unusable, dtype=bool)
     if not unusable.any():
         return 0.0
     if unusable.all():
         return len(unusable) * abs(increment_rad)
-    rolled = np.roll(unusable, -int(np.argmin(unusable)))  # start on a usable ray
-    edges = np.flatnonzero(np.diff(np.r_[0, rolled.astype(np.int8), 0]))
+    if (len(unusable) + 1) * abs(increment_rad) >= math.tau:  # the ends of the scan meet
+        unusable = np.roll(unusable, -int(np.argmin(unusable)))  # start on a usable ray
+    edges = np.flatnonzero(np.diff(np.r_[0, unusable.astype(np.int8), 0]))
     return float((edges[1::2] - edges[::2]).max()) * abs(increment_rad)
 
 
@@ -44,18 +45,23 @@ def forward_range(scan, laser_yaw_rad, half_angle_rad):
         return None
 
     nearest = None
-    unusable = []
+    sector = []  # bearing and whether the ray is unusable
     for index, distance in enumerate(scan.ranges):
         bearing = scan.angle_min + index * scan.angle_increment + laser_yaw_rad
-        if abs(math.remainder(bearing, math.tau)) > half_angle_rad:
+        bearing = math.remainder(bearing, math.tau)
+        if abs(bearing) > half_angle_rad:
             continue
         if distance == -math.inf:
             return 0.0
         usable = distance == math.inf or scan.range_min <= distance <= scan.range_max
-        unusable.append(not usable)
+        sector.append((bearing, not usable))
         if usable:
             nearest = distance if nearest is None else min(nearest, distance)
-    if nearest is None or longest_blind_arc(unusable, scan.angle_increment) > MAX_BLIND_ARC_RAD:
+    if nearest is None:
+        return None
+    # The sector may lie across the seam of the scan: put its rays in order first.
+    unusable = [blind for _, blind in sorted(sector)]
+    if longest_blind_arc(unusable, scan.angle_increment) > MAX_BLIND_ARC_RAD:
         return None
     return nearest
 

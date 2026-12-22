@@ -11,7 +11,7 @@ import rclpy
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Image, Imu
 
 from .detector import DetectorConfig, detect, overlay
@@ -41,8 +41,11 @@ class LaneDetector(Node):
         self.yellow_pub = self.create_publisher(Image, "~/yellow_mask", qos_profile_sensor_data)
         self.white_pub = self.create_publisher(Image, "~/white_mask", qos_profile_sensor_data)
         self.debug_pub = self.create_publisher(Image, "~/debug_image", qos_profile_sensor_data)
+        # Only the newest frame: a queue would make the lane middle older by its length
+        # whenever a frame takes longer to process than the next one to arrive.
         self.image_sub = self.create_subscription(
-            Image, image_topic, self.on_image, qos_profile_sensor_data
+            Image, image_topic, self.on_image,
+            QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
         )
 
         self.pitch_samples = deque(maxlen=100)
@@ -55,7 +58,9 @@ class LaneDetector(Node):
 
     def on_imu(self, msg):
         q = msg.orientation
-        if msg.orientation_covariance[0] < 0 or not usable_orientation(q):
+        # The autopilot's *_ned message stores the quaternion in another order.
+        if (msg.orientation_covariance[0] < 0 or msg.header.frame_id.endswith("_ned")
+                or not usable_orientation(q)):
             return
         sine = 2 * (q.w * q.y - q.z * q.x)
         stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec

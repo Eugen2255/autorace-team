@@ -42,7 +42,7 @@ from .watchdog import LaneSample, is_late_stamp, lane_stop_reason
 # from their YAML files. Between the roadworks blocks the turn rate is the limit, so that
 # section and the way into it stay slow.
 SPEED = {
-    "start": .28, "to_bumps": .18, "bumps": .15, "to_roadworks": .10, "roadworks": .10,
+    "start": .30, "to_bumps": .18, "bumps": .15, "to_roadworks": .10, "roadworks": .10,
     "to_parking": .16, "parking_lane": .16, "parking_cell": .12,
     "to_gate": .18, "gate_approach": .12, "gate_finish": .17,
 }
@@ -200,13 +200,18 @@ class LapController(Node):
             return
         self.last_match = scan.stamp
         place = self.global_pose(raw)
-        fix = find_place(self.survey_points((0., 0., 0.)), place, self.first_block, self.roadworks)
+        fix = find_place(self.survey_points((0., 0., 0.)), place, self.first_block,
+                         self.roadworks, self.sensors.lidar_at)
         if fix is None:
             return
         place = np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw]))
         self.origin = origin_for(raw, place)
         x, y, yaw = section_pose(place, self.global_pose(raw, self.first_origin))
         self.status("correction", f"{x:+.2f} m ahead, {y:+.2f} m left, {math.degrees(yaw):+.0f} deg")
+
+    @property
+    def sent_off(self):
+        return self.get_parameter("start_without_signal").value
 
     def enter(self, phase):
         self.phase = phase
@@ -217,37 +222,47 @@ class LapController(Node):
         self.entered_ns = self.last_time
 
     def observation(self):
-        stamp = self.sensors.frame.stamp_ns
-        if stamp == self.last_frame:
+        """A new picture with the place where it was taken and its stamp, or None."""
+        sample = self.sensors.picture(self.last_frame, self.last_time)
+        if sample is None:
             return None
-        at_frame = self.sensors.nearest_pose(stamp)
-        if at_frame is None:
-            return None
-        self.last_frame = stamp
+        self.last_frame, picture, at_frame = sample
+        image = self.readable(picture)
+        return None if image is None else (image, self.global_pose(at_frame), self.last_frame)
+
+    def readable(self, picture):
         try:
-            image = self.bridge.imgmsg_to_cv2(self.sensors.camera, desired_encoding="bgr8")
+            return self.bridge.imgmsg_to_cv2(picture, desired_encoding="bgr8")
         except (CvBridgeError, cv2.error, ValueError, TypeError) as error:
-            self.sensors.reject_frame()
-            raise ValueError("unreadable camera frame") from error
-        return image, self.global_pose(at_frame), stamp
+            self.get_logger().warning(f"Unreadable camera frame: {error}",
+                                      throttle_duration_sec=2.0)
+            return None
+
+    def watch_signal(self):
+        """Read the traffic light. The robot stands, so the picture needs no pose."""
+        stamp, picture = self.sensors.pictures[-1]
+        if stamp == self.last_frame:
+            return
+        self.last_frame = stamp
+        image = self.readable(picture)
+        color = "unknown" if image is None else self.start.signal.read(image)
+        self.start.observe_signal(color, stamp)
+        self.status("signal", color)
 
     def start_command(self, pose, now, dt):
         x, y, yaw = pose
-        sample = self.observation()
-        if sample is not None:
-            image, frame_pose, stamp = sample
-            if self.start.state == "waiting_green":
-                color = self.start.signal.read(image)
-                self.start.observe_signal(color, stamp)
-                self.status("signal", color)
-            elif self.start.state == "accelerating":
-                distance = braking_entry_distance(image, self.start.config)
-                self.start.observe_zone(frame_pose[0] - START[0], distance)
-        if (self.start.state == "waiting_green"
-                and self.get_parameter("start_without_signal").value):
+        if self.start.state == "waiting_green" and self.sent_off:
             self.get_logger().warning("Starting without the traffic light, as requested")
             self.set_parameters([Parameter("start_without_signal", value=False)])
             self.start.state = "accelerating"
+        elif self.start.state == "waiting_green":
+            self.watch_signal()
+        elif self.start.state == "accelerating":
+            sample = self.observation()
+            if sample is not None:
+                image, frame_pose, _ = sample
+                distance = braking_entry_distance(image, self.start.config)
+                self.start.observe_zone(frame_pose[0] - START[0], distance)
         self.start.start_if_green()
         velocity = self.start.command_speed(x - START[0], dt, True)
         if self.start.state == "stopped":
@@ -369,10 +384,12 @@ class LapController(Node):
         if sample is None or not sample.valid or sample.stamp_ns == self.last_lane:
             return
         self.last_lane = sample.stamp_ns
-        at_frame = self.sensors.nearest_pose(sample.stamp_ns)
         image = self.sensors.camera
+        at_frame = None if image is None else self.sensors.nearest_pose(sample.stamp_ns)
+        if at_frame is None:
+            return
         point = self.camera.road_point(self.lane_center, self.lane_row, image.height / image.width)
-        if at_frame is not None and point is not None:
+        if point is not None:
             self.gate.observe_lane(*point, section_pose(self.global_pose(at_frame), GATE))
 
     def gate_command(self, pose, now):
@@ -469,7 +486,10 @@ class LapController(Node):
             self.sensors.clear()
             self.lane_sample = None
         self.last_time = now
-        ready = self.sensors.readiness(now, wall)
+        # The camera is needed for the green light and for the lane over the bumps, where the
+        # lane has checks of its own. Everywhere else a late frame does not stop the robot.
+        ready = self.sensors.readiness(
+            now, wall, camera=self.stage() == "start/waiting_green" and not self.sent_off)
         if self.time_fault:
             reason = "time_reset"
         elif not enabled:
@@ -494,7 +514,8 @@ class LapController(Node):
             pose = self.global_pose(raw)
             try:
                 linear, angular, reason = self.command(pose, now, wall, dt)
-            except (cv2.error, ValueError, ZeroDivisionError):
+            except (cv2.error, ValueError, ZeroDivisionError) as error:
+                self.get_logger().error(f"Could not decide: {error}", throttle_duration_sec=2.0)
                 reason = "invalid_observation"
                 self.start.speed = 0.
             if (linear or angular) and self.blocked(raw, linear, angular, now):

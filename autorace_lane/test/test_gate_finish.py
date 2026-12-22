@@ -80,7 +80,24 @@ def test_one_closed_frame_begins_the_confirmation_again():
 @pytest.mark.parametrize("camera", ["open", None])
 def test_flag_in_the_scan_overrules_the_camera(camera):
     gate = Gate()
-    assert gate.see(camera, FLAG, 40.) is None
+    assert gate.see(camera, FLAG, 19.5) is None
+
+
+def test_something_else_in_the_scan_does_not_hold_the_robot_for_good():
+    gate = Gate()
+    assert gate.see("open", FLAG, 30.) == pytest.approx(20., abs=.2)
+    assert gate.see("open", FLAG, .5) == .1  # and it does not turn the robot back
+
+
+def test_dead_camera_leaves_the_decision_to_the_lidar():
+    gate = Gate()
+    gate.see("closed", FLAG, 2.)
+    gate.mission.observe = lambda *_: None
+    assert gate.see("closed", FLAG, 4.) is None
+    assert gate.see("closed", POST, 10.) == pytest.approx(3., abs=.2)
+    gate = Gate()
+    gate.mission.observe = lambda *_: None
+    assert gate.see("closed", POST, 30.) == pytest.approx(12., abs=.2)
 
 
 def test_lowered_flag_never_lets_the_robot_go():

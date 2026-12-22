@@ -47,7 +47,9 @@ def lap():
     node.pub, node.status = Mock(), Mock()
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, 0., 0., 0.)])
     node.sensors.scan.points = np.empty((0, 2))
-    node.sensors.readiness.return_value = None
+    node.sensors.readiness.return_value = node.sensors.picture.return_value = None
+    node.sensors.pictures, node.sensors.lidar_at = [(NOW, None)], (0., 0.)
+    node.readable = Mock(return_value=None)
     return node
 
 
@@ -75,16 +77,30 @@ def test_obstacle_at_the_start_restarts_the_run_up(lap, travel, state):
     assert (lap.start.state, lap.start.speed) == (state, 0.)
 
 
-def test_unreadable_frame_stops_the_run_up(lap):
-    lap.start.state, lap.start.speed = "accelerating", .20
-    lap.sensors.frame.stamp_ns = NOW - 10_000_000
-    lap.sensors.nearest_pose.return_value = lap.sensors.odometry[0]
+@pytest.mark.parametrize("state, moves", [("waiting_green", False), ("accelerating", True)])
+def test_unreadable_frame_is_no_green_but_does_not_stop_the_run_up(lap, state, moves):
+    del lap.readable
     lap.bridge = Mock()
     lap.bridge.imgmsg_to_cv2.side_effect = TypeError("cannot reshape 1 byte")
+    lap.start.state = state
+    lap.sensors.picture.return_value = NOW, None, lap.sensors.odometry[0]
     lap.tick()
-    assert published(lap) == (0., 0.)
-    assert lap.start.speed == 0.
-    lap.sensors.reject_frame.assert_called_once()
+    assert (published(lap)[0] > 0.) is moves
+    assert lap.start.state == state
+
+
+def test_only_the_traffic_light_and_the_lane_need_the_camera(lap):
+    def camera_needed():
+        lap.tick()
+        return lap.sensors.readiness.call_args.kwargs["camera"]
+
+    assert camera_needed()
+    lap.parameters["start_without_signal"] = True  # the way out when the camera is dead too
+    assert not camera_needed()
+    assert lap.start.state == "accelerating"
+    assert not camera_needed()
+    lap.enter("bumps")  # LaneSample has an age limit of its own
+    assert not camera_needed()
 
 
 def test_start_position_is_the_simulated_one(lap):

@@ -22,6 +22,7 @@ def make_sensors(use_imu_heading):
     sensors.steady = sensors.clock = SimpleNamespace(now=lambda: Time(nanoseconds=NOW))
     sensors.logger = Mock()
     sensors.imu, sensors.odometry = deque(maxlen=64), deque(maxlen=32)
+    sensors.pictures, sensors.late_scans = deque(maxlen=8), deque(maxlen=5)
     sensors.clear()
     return sensors
 
@@ -131,6 +132,49 @@ def test_late_odometry_keeps_the_previous_scan_until_it_is_too_old():
     assert sensors.readiness(NOW, NOW) is None
     later = NOW + 170 * MS
     assert sensors.readiness(later, later) == "stale_scan"
+    sensors.on_odom(odometry(NOW - 60 * MS, .05, 0., 0.))  # now the pose of the new scan is known
+    assert sensors.scan.stamp == NOW - 100 * MS
+    assert sensors.readiness(later, later) is None
+
+
+def test_odometry_that_is_always_late_still_places_scans_and_pictures():
+    """The odometry comes 250 ms after the time of its stamp, scans and pictures at once."""
+    sensors = sensors_with_a_good_scan()
+    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
+    seen = scans = last = 0
+    for step in range(1, 41):  # 50 Hz
+        now = NOW + 20 * step * MS
+        sensors.steady = sensors.clock = SimpleNamespace(now=lambda now=now: Time(nanoseconds=now))
+        if step % 5 == 0:
+            sensors.on_scan(laser_scan(now))
+            sensors.on_image(stamped(frame, now))
+        before = sensors.scan.stamp
+        sensors.on_odom(odometry(now - 250 * MS, .001 * step, 0., 0.))
+        scans += sensors.scan.stamp != before
+        if step > 12:  # the first scan of the test is older than all that follow
+            assert sensors.readiness(now, now) is None
+        picture = sensors.picture(last, now)
+        if picture is not None:
+            last, _, pose = picture
+            seen += 1
+            assert abs(pose.stamp - last) <= 120 * MS
+    assert seen >= 6
+    assert scans >= 6
+
+
+def test_camera_fault_matters_only_where_the_camera_is_used():
+    sensors = sensors_with_a_good_scan()
+    sensors.reject_frame()
+    assert sensors.readiness(NOW, NOW) == "lane_lost"
+    assert sensors.readiness(NOW, NOW, camera=False) is None
+
+
+def test_restarted_odometry_is_noticed_by_its_heading_too():
+    sensors = make_sensors(False)
+    for step, yaw in enumerate((.50, .52, 0., .02)):
+        sensors.on_odom(odometry(NOW - (500 - 50 * step) * MS, .01, 0., yaw))
+    assert sensors.odometry[-1].yaw == pytest.approx(.54)
+    sensors.logger.warning.assert_called_once()
 
 
 def test_blind_scan_stops_the_robot_at_once():
