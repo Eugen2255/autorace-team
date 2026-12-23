@@ -54,7 +54,7 @@ SPEED = {
 CORRECTION_GAIN = .3
 
 # How long the robot stands before it goes on without the reading it waits for, seconds.
-LANE_PATIENCE_S = 1.5  # then the zigzag is driven by odometry...
+LANE_PATIENCE_S = 1.5  # in all, then the zigzag is driven by odometry...
 LANE_IS_BACK_S = 1.  # ...until the camera has seen the lane for so long without a break
 LANE_MAX_AGE_NS, LANE_MAX_SILENCE_NS = 400_000_000, 700_000_000
 OFF_ROUTE_PATIENCE_S = 1.5
@@ -167,7 +167,7 @@ class LapController(Node):
         self.last_frame = self.last_scan = self.last_match = 0
         self.block_votes = deque(maxlen=3)
         self.time_fault = False
-        self.lane_lost_ns = self.lane_seen_ns = None
+        self.lane_lost_s, self.lane_seen_ns = 0., None
         self.by_odometry = False
         self.blocks_reach_m = .25
         self.squeezing, self.obstacle_ticks, self.clear_ticks = False, 0, CLEAR_TICKS
@@ -301,7 +301,7 @@ class LapController(Node):
         angular = np.clip(-2.5*yaw - 5.0*y, -.6, .6)
         return velocity, float(angular), "forwarding"
 
-    def bumps_command(self, pose, now, wall):
+    def bumps_command(self, pose, now, wall, dt):
         x, y, yaw = pose
         if x <= .435 and y > 1.55 and abs(abs(yaw)-math.pi) <= .58:
             self.enter("to_roadworks")
@@ -309,17 +309,17 @@ class LapController(Node):
         reason = self.lane_problem(now, wall)
         if reason:
             self.lane_seen_ns = None
-            self.lane_lost_ns = self.lane_lost_ns or now
+            self.lane_lost_s += dt
         else:
             self.lane_seen_ns = self.lane_seen_ns or now
             if now - self.lane_seen_ns >= LANE_IS_BACK_S * 1e9:
-                self.lane_lost_ns = None
-        if self.by_odometry and self.lane_lost_ns is None:
+                self.lane_lost_s = 0.
+        if self.by_odometry and not self.lane_lost_s:
             self.by_odometry = False
             self.get_logger().info("The lane is seen again")
         if not self.by_odometry and reason:
             self.pid.reset()
-            if now - self.lane_lost_ns < LANE_PATIENCE_S * 1e9:
+            if self.lane_lost_s < LANE_PATIENCE_S:
                 return 0., 0., reason
             self.by_odometry = True
             self.follower.search_wider()
@@ -476,7 +476,7 @@ class LapController(Node):
                 return 0., 0., "transition"
             return linear, angular, status
         if self.phase == "bumps":
-            return self.bumps_command(pose, now, wall)
+            return self.bumps_command(pose, now, wall, dt)
         if self.phase == "roadworks":
             return self.roadworks_command(pose, now)
         if self.phase == "parking":

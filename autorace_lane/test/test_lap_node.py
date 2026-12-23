@@ -347,11 +347,24 @@ def test_single_frames_without_the_lane_do_not_stop_the_robot(lap, every):
 def test_lane_seen_now_and_then_is_driven_by_odometry(lap):
     put(lap, "bumps", tuple(lap.paths["bumps"][0, :3]))
     commands = []
-    for tick in range(100):
+    for tick in range(140):
         see_lane(lap, lap.time, .5 if tick % 16 == 0 else None)  # one good frame in 0.8 s
         commands += drive(lap, .05)
     assert lap.by_odometry
-    assert all(linear > 0. for linear, _ in commands[40:])
+    assert all(linear > 0. for linear, _ in commands[80:])
+
+
+def test_two_late_frames_do_not_send_the_robot_off_the_camera(lap):
+    put(lap, "bumps", tuple(lap.paths["bumps"][0, :3]))
+    for _ in range(2):
+        for _ in range(16):  # the lane is seen for 0.8 s, then one frame is late
+            see_lane(lap, lap.time, .5)
+            drive(lap, .05)
+        commands = drive(lap, .5)
+        assert commands[-1] == (0., 0.)
+    see_lane(lap, lap.time, .5)
+    assert drive(lap, .05)[0][0] == SPEED["bumps"]
+    assert not lap.by_odometry
 
 
 @pytest.mark.parametrize("side", [1, -1])
