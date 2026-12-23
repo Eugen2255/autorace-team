@@ -122,9 +122,8 @@ class PathFollower:
         self.index = max(self.index, begin + nearest)
         end_x, end_y, end_heading = self.path[-1, :3]
         along = (x-end_x)*math.cos(end_heading) + (y-end_y)*math.sin(end_heading)
-        lateral = -(x-end_x)*math.sin(end_heading) + (y-end_y)*math.cos(end_heading)
-        if self.index >= len(self.path)-5 and along >= -.007 and abs(lateral) <= .055:
-            return 0., 0., "arrived"
+        if self.index >= len(self.path)-5 and along >= -.007:
+            return 0., 0., "arrived"  # beside the end too: the next section steers back itself
         px, py, heading, curvature, distance = self.path[self.index]
         cross = -(x-px)*math.sin(heading) + (y-py)*math.cos(heading)
         remaining = self.path[-1, 4] - distance

@@ -71,6 +71,9 @@ RETREAT_TICKS = 120
 RETREAT_M, RETREAT_MPS = .18, .06
 WIDE_SLALOM = {"lateral_offset_m": .115, "speed_mps": .07,
                "exit_shift_start_m": 1.70, "finish_m": 1.96}  # the last block may stand farther
+# This path turns so sharply that the runtime's own limits allow it only at a crawl. The first
+# try is faster: with the raised limits it is enough, and a crawl takes 20 s longer.
+WIDE_AGAIN_MPS = .04
 LOST_LANE_MPS = .10
 # The runtime of the course drives no faster than this unless its limits are raised.
 RUNTIME_MPS, RUNTIME_RPS = .10, .30
@@ -180,6 +183,7 @@ class LapController(Node):
         self.blocks_reach_m = .25
         self.squeezing, self.obstacle_ticks, self.clear_ticks = False, 0, CLEAR_TICKS
         self.slalom, self.retreat_from = self.roadworks, None
+        self.wide_slalom = replace(self.roadworks, **WIDE_SLALOM)
         self.origin_before_blocks = None
         self.guessed_side = 1
         self.waiting_for, self.waiting_since_ns = None, 0
@@ -421,8 +425,11 @@ class LapController(Node):
     def try_again(self, progress):
         """After backing up: take the other path, and look at the first block again."""
         self.retreat_from, self.obstacle_ticks = None, 0
-        self.slalom = (replace(self.roadworks, **WIDE_SLALOM) if self.slalom is self.roadworks
-                       else self.roadworks)
+        if self.slalom is self.roadworks:
+            self.slalom = self.wide_slalom
+            self.wide_slalom = replace(self.wide_slalom, speed_mps=WIDE_AGAIN_MPS)
+        else:
+            self.slalom = self.roadworks
         if not self.correct_by_blocks and self.origin_before_blocks is None:
             # The blocks do not tell the place on the track, but the way past them they do.
             self.origin_before_blocks = self.origin
@@ -474,7 +481,7 @@ class LapController(Node):
         here = section_pose(pose, GATE)
         stage = self.gate.stage
         if stage == "approach" or self.gate.watches_the_arm():
-            if stage != "to_finish":
+            if stage in ("approach", "waiting_gate"):
                 self.observe_lane(self.gate.lane, GATE)
             sample = self.observation()
             if sample is not None:
@@ -491,8 +498,8 @@ class LapController(Node):
         linear, angular, status = self.gate.command(here, now)
         if stage == "waiting_gate" and self.gate.stage == "to_finish":
             self.get_logger().info(f"Driving on: {self.gate.released_by}")
-        elif stage == "to_finish" and self.gate.stage == "waiting_gate":
-            self.get_logger().warning("The arm is down again: stopping")
+        elif stage == "to_finish" and self.gate.stage == "backing_up":
+            self.get_logger().warning("The arm is down again: back to the stop line")
         if self.gate.stage == "finished":
             self.enter("finished")
         return linear, angular, status
@@ -528,6 +535,9 @@ class LapController(Node):
         detail = {"start": self.start.state, "parking": self.parking.stage, "gate": self.gate.stage}
         return f"{self.phase}/{detail[self.phase]}" if self.phase in detail else self.phase
 
+    def points_around(self, raw):
+        return to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
+
     def blocked(self, raw, linear, angular):
         """Whether something stands in the way of the command given at the odometry pose raw.
 
@@ -535,7 +545,7 @@ class LapController(Node):
         of the parking cell. It never does so at the start and before the barrier is behind it.
         If that is not enough between the roadworks blocks, it backs up and tries again.
         """
-        points = to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
+        points = self.points_around(raw)
         # The runtime limits the speed and the turn apart, so the robot may take another arc.
         arcs = {(linear, angular), (float(np.clip(linear, -RUNTIME_MPS, RUNTIME_MPS)),
                                     float(np.clip(angular, -RUNTIME_RPS, RUNTIME_RPS)))}
@@ -614,11 +624,15 @@ class LapController(Node):
                 self.get_logger().error(f"Could not decide: {error}", throttle_duration_sec=2.0)
                 reason = "invalid_observation"
                 self.start.speed = 0.
-            if (linear or angular) and self.blocked(
-                    self.sensors.pose_now(now), linear, angular):
-                linear = angular = 0.
-                reason = "obstacle_in_sweep"
-                self.start.hold(pose[0] - START[0])
+            here = self.sensors.pose_now(now)
+            if (linear or angular) and self.blocked(here, linear, angular):
+                if self.retreat_from is not None and not in_the_way(
+                        self.points_around(here), linear, 0.):
+                    angular = 0.  # beside the corner of a block only the turn is in the way
+                else:
+                    linear = angular = 0.
+                    reason = "obstacle_in_sweep"
+                    self.start.hold(pose[0] - START[0])
         if reason != self.waiting_for:
             self.waiting_for, self.waiting_since_ns = reason, now
         self.pub.publish(velocity_message(linear, angular, when.to_msg()))

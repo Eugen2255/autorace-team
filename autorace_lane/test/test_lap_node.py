@@ -662,3 +662,32 @@ def test_second_try_stays_beside_a_last_block_that_stands_farther(lap, side):
     offset = -side * lap.slalom.lateral_offset_m
     assert path_at(last_block + .16, side, lap.slalom)[0] == pytest.approx(offset, abs=.001)
     assert path_at(lap.slalom.finish_m, side, lap.slalom)[0] == pytest.approx(0., abs=.001)
+
+
+def test_only_the_later_tries_on_the_sharper_path_are_at_a_crawl(lap):
+    put(lap, "roadworks", ROADWORKS)
+    usual, speeds = lap.roadworks.speed_mps, []
+    for _ in range(5):
+        lap.try_again(1.2)
+        speeds.append(lap.slalom.speed_mps)
+    assert speeds == [.07, usual, .04, usual, .04]
+    lap.new_lap()
+    lap.try_again(1.2)
+    assert lap.slalom.speed_mps == .07
+
+
+def test_robot_backs_away_straight_when_only_the_turn_is_in_the_way(lap):
+    lap.phase, lap.squeezing, lap.obstacle_ticks = "roadworks", True, 10
+    lap.retreat_from = lap.sensors.odometry[0]
+    lap.command = Mock(return_value=(-.06, .60, "backing_up"))
+    lap.sensors.scan.points = np.array([[-.17, -.119]] * 3)  # the corner of a block
+    lap.tick()
+    assert published(lap) == pytest.approx((-.06, 0.))
+    lap.sensors.scan.points = np.array([[-.235, 0.]] * 3)
+    lap.tick()
+    assert published(lap) == (0., 0.)
+    lap.retreat_from = None
+    lap.command = Mock(return_value=(.06, .60, "forwarding"))
+    lap.sensors.scan.points = np.array([[.05, .119]] * 3)
+    lap.tick()
+    assert published(lap) == (0., 0.)

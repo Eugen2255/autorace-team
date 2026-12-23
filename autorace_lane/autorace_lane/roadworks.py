@@ -153,14 +153,25 @@ CORE_OUTLINE_M = (-.203, .056, .100)
 
 
 def in_the_way(points, linear, angular):
-    """Whether the robot cannot pass even with the bare minimum of clearance."""
-    return (obstacle_in_sweep(points, linear, angular, TIGHT_OUTLINE_M, TIGHT_HITS)
+    """Whether the robot cannot pass even with the bare minimum of clearance.
+
+    A robot that backs away may leave what stands closer than that to it already.
+    """
+    entering = points
+    if linear < 0:
+        entering = points[~is_inside(points, TIGHT_OUTLINE_M)]
+    return (obstacle_in_sweep(entering, linear, angular, TIGHT_OUTLINE_M, TIGHT_HITS)
             or obstacle_in_sweep(points, linear, angular, CORE_OUTLINE_M))
+
+
+def is_inside(points, outline):
+    rear, front, half_width = outline
+    x, y = points.T
+    return (x >= rear) & (x <= front) & (abs(y) <= half_width)
 
 
 def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1):
     """Test the footprint along the next 0.65 s of the requested arc."""
-    rear, front, half_width = outline
     for dt in (0.0, .16, .32, .48, .65):
         yaw = angular * dt
         if abs(angular) < 1e-6:
@@ -168,7 +179,6 @@ def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1)
         else:
             radius = linear / angular
             x, y = radius * math.sin(yaw), radius * (1 - math.cos(yaw))
-        p, q = to_local(points, x, y, yaw).T
-        if np.count_nonzero((p >= rear) & (p <= front) & (abs(q) <= half_width)) >= hits:
+        if np.count_nonzero(is_inside(to_local(points, x, y, yaw), outline)) >= hits:
             return True
     return False

@@ -43,6 +43,23 @@ def test_robot_keeps_to_the_connection(name, limit):
     assert worst < .025
 
 
+@pytest.mark.parametrize("aside", [-.15, -.08, .08, .15])
+@pytest.mark.parametrize("name", ["to_bumps", "to_roadworks", "to_parking", "to_gate"])
+def test_connection_ends_for_a_robot_beside_it(name, aside):
+    path = connections()[name]
+    follower, ended = PathFollower(path, SPEED[name]), []
+
+    def command(pose):
+        linear, angular, status = follower.command(pose)
+        ended.append(status)
+        return linear, angular
+
+    follower.index = max(0, len(path) - 40)
+    x, y, yaw = path[follower.index, :3]  # 30 cm are too few to come back to it
+    drive((x - aside * math.sin(yaw), y + aside * math.cos(yaw), yaw), command, lambda _: 0.)
+    assert ended[-1] == "arrived"
+
+
 @pytest.mark.parametrize("side", [-1, 1])
 def test_robot_keeps_to_the_slalom(side):
     config = RoadworksConfig(speed_mps=SPEED["roadworks"])

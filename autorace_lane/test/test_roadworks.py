@@ -74,6 +74,15 @@ def test_noise_at_the_edge_of_the_robot_is_not_in_the_way():
     assert in_the_way(np.array([inside]), .075, 0.)
 
 
+def test_robot_may_back_away_from_a_block_that_it_almost_touches():
+    front, beside, behind = [(.075, 0.)], [(-.10, .114)], [(-.235, .03)]
+    for near in (front, beside):
+        assert in_the_way(np.array(near * 3), .06, 0.)
+        assert not in_the_way(np.array(near * 3), -.06, 0.)
+    assert in_the_way(np.array(behind * 3), -.06, 0.)
+    assert in_the_way(np.array([(-.10, .095)]), -.06, 0.)  # inside the body
+
+
 @pytest.mark.parametrize("speed", [.075, -.06])
 def test_steering_brings_the_robot_to_the_path_in_both_directions(speed):
     x, y, yaw = .60, path_at(.60, 1, CONFIG)[0] + .08, path_at(.60, 1, CONFIG)[1]

@@ -96,20 +96,59 @@ def test_arm_that_one_sensor_still_sees_holds_the_robot(camera, scan):
     assert gate.see(camera, scan, 60.) is None
 
 
-@pytest.mark.parametrize("approach, then, seconds", [
-    ("closed", None, None),  # the arm may be there still, out of the picture
-    ("closed", "open", 1.),
-    (None, None, 12.),
+@pytest.mark.parametrize("approach, scan, then, seconds", [
+    ("closed", POST, None, None),  # the arm may be there still, out of the picture
+    ("closed", POST, "open", 1.),
+    (None, FLAG, None, 3.),  # the place in the scan does not depend on that of the robot
+    (None, POST, None, 12.),
 ])
-def test_arm_seen_only_on_the_way_to_the_line_is_not_forgotten(approach, then, seconds):
+def test_arm_seen_only_on_the_way_to_the_line_is_not_forgotten(approach, scan, then, seconds):
     mission, now = GateFinish(GateFinishConfig()), 10**9
     for x in np.arange(.10, .48, .02):
         now += 100_000_000
-        mission.observe(None, approach, x, now)
+        mission.observe(.621 - x, approach, x, now)
+        mission.observe_arm(scan, now)
         assert mission.command((x, 0., 0.), now)[0] > 0
-    gate = Gate(mission, now)
+    gate = Gate(mission, now + 50_000_000)
+    for late in (150_000_000, 80_000_000, 10_000_000):  # taken before the stop, come after it
+        mission.observe(None, approach, .49, gate.now - late)
     waited = gate.see(then, POST, 60.)
-    assert waited is None if seconds is None else waited == pytest.approx(seconds, abs=.2)
+    assert waited is None if seconds is None else waited == pytest.approx(seconds, abs=.25)
+
+
+def test_only_what_is_seen_from_the_line_shows_that_the_arm_has_gone():
+    mission, now = GateFinish(GateFinishConfig()), 10**9
+    for number in range(60):
+        x, now = .10 + .006 * number, now + 100_000_000
+        mission.observe(.621 - x, None, x, now)
+        mission.observe_arm(FLAG if number < 20 else POST, now)
+        mission.command((x, 0., 0.), now)
+    assert mission.arm_seen
+    gate = Gate(mission, now)
+    mission.observe_arm(POST, now - 900_000_000)  # a scan that comes late
+    assert gate.see(None, POST, 10.) == pytest.approx(3.1, abs=.2)
+
+
+@pytest.mark.parametrize("before, after, seconds", [
+    (None, None, 12.), ("closed", "open", 2.), ("closed", None, 3.),
+])
+def test_slow_camera_does_not_hold_the_robot_for_good(before, after, seconds):
+    gate = Gate()
+
+    def wait(position, limit):
+        for step in range(1, limit * 10 + 1):
+            gate.now += 100_000_000
+            if step % 10 == 0:
+                gate.mission.observe(None, position, .49, gate.now)
+            gate.mission.observe_arm(POST, gate.now)
+            gate.mission.command(AT_LINE, gate.now)
+            if gate.mission.stage != "waiting_gate":
+                return step / 10
+        return None
+
+    if before:
+        assert wait(before, 5) is None
+    assert wait(after, 40) == pytest.approx(seconds, abs=1.1)
 
 
 def test_time_alone_never_sends_the_robot_under_the_arm():
@@ -141,6 +180,45 @@ def test_lowered_flag_never_lets_the_robot_go():
     assert gate.see("closed", POST, 60.) is None  # the flag is below the scan plane
 
 
+def test_something_red_behind_the_lane_does_not_hold_the_robot_for_good():
+    assert Gate().see("both", POST, 60.) is None  # it may be the flag, below the scan plane
+    gate = Gate()
+    assert gate.see("closed", FLAG, 4.) is None
+    assert gate.see("both", FLAG, 30.) is None
+    for _ in range(20):  # the red thing at the post comes and goes, the one in the lane stays
+        assert gate.see("both", POST, .3) is None
+        assert gate.see("closed", POST, .1) is None
+    assert gate.see("both", POST, 10.) == pytest.approx(3., abs=.2)
+    # It does not stop the robot again behind the line, but the arm in the scan does.
+    for points, stage in ((POST, "to_finish"), (FLAG, "waiting_gate")):
+        for _ in range(3):
+            gate.see("closed", points, .1)
+        assert gate.mission.stage == stage
+
+
+def test_flag_recognised_in_every_other_frame_holds_the_robot():
+    gate = Gate()
+    for _ in range(300):
+        assert gate.see("closed", POST, .1) is None
+        assert gate.see(None, POST, .1) is None
+
+
+def test_single_points_in_the_place_of_the_arm_do_not_hold_the_robot_for_good():
+    gate = Gate()
+    for _ in range(10):
+        assert gate.see(None, FLAG, .1) is None
+        assert gate.see(None, POST, 1.) is None
+    assert gate.see(None, POST, 2.) is not None
+
+
+def test_rare_false_readings_do_not_hold_the_robot_for_good():
+    gate = Gate()
+    for _ in range(4):
+        assert gate.see(None, POST, 2.9) is None
+        assert gate.see("closed", POST, .1) is None
+    assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
+
+
 def test_flag_that_left_the_lane_unseen_opens_the_gate():
     gate = Gate()
     gate.see("closed", POST, 4.)
@@ -154,7 +232,7 @@ def test_unrecognised_gate_does_not_hold_the_robot_for_good():
 
 @pytest.mark.parametrize("position, points", [("closed", POST), ("open", FLAG)])
 @pytest.mark.parametrize("progress, stops", [(.55, True), (.78, True), (.88, False)])
-def test_arm_lowered_again_stops_the_robot_before_it(position, points, progress, stops):
+def test_arm_lowered_again_sends_the_robot_back_from_it(position, points, progress, stops):
     gate = Gate()
     gate.see("closed", FLAG, 4.)
     gate.see("open")
@@ -166,20 +244,30 @@ def test_arm_lowered_again_stops_the_robot_before_it(position, points, progress,
         mission.observe(None, position, progress, gate.now)
         mission.observe_arm(points, gate.now)
         speed = mission.command((progress, 0., 0.), gate.now)[0]
-    assert (speed == 0., mission.stage == "waiting_gate") == (stops, stops)
+    assert (speed < 0, mission.stage == "backing_up") == (stops, stops)
 
 
-@pytest.mark.parametrize("before", ["closed", "open"])
-def test_robot_stopped_by_two_false_readings_drives_on(before):
+@pytest.mark.parametrize("before, at_the_line, seconds", [
+    ("closed", "closed", None), ("closed", "open", .8), ("closed", None, 3.), ("open", None, 12.),
+])
+def test_robot_decides_again_at_the_line_if_the_arm_came_back(before, at_the_line, seconds):
     gate = Gate()
     gate.see(before, POST, 4.)
     assert gate.see("open", POST, 10.) is not None
-    for _ in range(2):
-        gate.now += 100_000_000
-        gate.mission.observe(None, "closed", .55, gate.now)
-        gate.mission.command((.55, 0., 0.), gate.now)
-    assert gate.mission.stage == "waiting_gate"
-    assert gate.see(None, POST, 30.) == pytest.approx(3., abs=.2)
+    mission, pose = gate.mission, np.array([.80, .03, .10])
+    mission.command(pose, gate.now)
+    for number in range(400):  # the camera sees the arm twice, from nearer it sees nothing
+        gate.now += 50_000_000
+        mission.observe(None, "closed" if number < 2 else None, pose[0], gate.now)
+        speed, turn, status = mission.command(pose, gate.now)
+        if mission.stage == "waiting_gate":
+            break
+        assert (speed < 0, status) == (True, "backing_up") if number else speed > 0
+        pose += np.array([speed * math.cos(pose[2]), speed * math.sin(pose[2]), turn]) * .05
+    assert pose == pytest.approx([.49, 0., 0.], abs=.04)
+    gate.pose = tuple(pose)
+    waited = gate.see(at_the_line, POST, 40.)
+    assert waited is None if seconds is None else waited == pytest.approx(seconds, abs=.2)
 
 
 def test_arm_seen_by_the_lidar_alone_must_leave_its_scans():
@@ -199,7 +287,7 @@ def test_only_a_long_interruption_begins_the_confirmation_again():
     gate = Gate()
     gate.see("closed", FLAG, 2.)
     gate.see("open", seconds=.3)
-    gate.now += 500_000_000
+    gate.now += 1_300_000_000
     assert gate.see("open", seconds=.3) is None
     gate.now += 200_000_000
     assert gate.see("open", seconds=.2) is not None
@@ -210,7 +298,7 @@ def test_red_thing_above_the_road_does_not_hide_the_lowered_flag():
     height, width = image.shape[:2]
     cv2.rectangle(image, (int(.65*width), int(.05*height)), (int(.75*width), int(.15*height)),
                   (20, 20, 230), -1)
-    assert gate_position(image) == "closed"
+    assert gate_position(image) == "both"
 
 
 def test_route_is_found_again_from_farther_away():
