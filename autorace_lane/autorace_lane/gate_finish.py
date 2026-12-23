@@ -134,7 +134,8 @@ LIDAR_DOUBTED = "the camera sees that the arm is up, the lidar sees something el
 # one sees at the line that the arm is up, the first one is mistaken: it does not count any more.
 FALSE_RETURNS = 2
 LAST_READINGS = 6
-# The arm may come down again. Closer to it than this the robot could not stop before it.
+# The arm may come down again. Closer to it than this the camera is too slow to stop the robot
+# in time, and the scans stop it as for every obstacle on its way.
 LAST_STOP_M = .20
 
 BEHIND_AXLE_M = .25  # the rear of the robot with some margin
@@ -301,7 +302,8 @@ class GateFinish:
                 arm_has_gone and self.both.lasts(LIDAR_FREE_S, now)) else None
         surely_open = self.opened.lasts(SURELY_OPEN_S, now)
         if self.arm.count:
-            return LIDAR_DOUBTED if surely_open and waited >= LIDAR_DOUBTED_S else None
+            return LIDAR_DOUBTED if (
+                surely_open and self.arm.lasts(LIDAR_DOUBTED_S, now)) else None
         if arm_has_gone:
             return "the lidar no longer sees the arm"
         if self.closed_seen_here or self.arm_seen:

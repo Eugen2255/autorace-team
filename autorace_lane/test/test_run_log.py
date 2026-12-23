@@ -64,16 +64,13 @@ def test_sensor_fault_after_the_finish_does_not_begin_another_attempt(log, lines
     assert found(lines, "=== Attempt 2 begins")
 
 
-@pytest.mark.parametrize("stage_first", [True, False])
-def test_new_lap_right_after_the_finish_is_another_attempt(log, lines, stage_first):
+def test_new_lap_right_after_the_finish_is_another_attempt(log, lines):
     log.on_stage("start/waiting_green", 0.)
     log.on_status("waiting_green", 1.)
     log.on_stage("finished", 90.)
     log.on_status("finished", 91.)
-    changes = [lambda: log.on_stage("start/waiting_green", 200.),
-               lambda: log.on_status("waiting_green", 200.)]
-    for change in changes if stage_first else changes[::-1]:
-        change()
+    log.on_stage("start/waiting_green", 200.)
+    log.on_status("waiting_green", 200.)
     assert len(found(lines, "begins")) == 2
     log.on_status("forwarding", 203.)
     drive(log, 203., 205.)
@@ -88,7 +85,7 @@ def test_new_lap_right_after_the_finish_is_another_attempt(log, lines, stage_fir
 def test_disabling_after_the_finish_is_not_an_attempt(log, lines, stage_first, last):
     log.on_status("forwarding", 1.)
     log.on_status("finished", 5.)
-    log.on_status(last, 6.)
+    log.on_status(last, 7.9)
     changes = [lambda: log.on_stage("start/waiting_green", 8.),
                lambda: log.on_status("disabled", 8.)]
     for change in changes if stage_first else changes[::-1]:

@@ -87,7 +87,14 @@ def test_flag_in_the_scan_overrules_the_camera(camera):
 def test_something_else_in_the_scan_does_not_hold_the_robot_for_good():
     gate = Gate()
     assert gate.see("open", FLAG, 30.) == pytest.approx(20., abs=.2)
-    assert gate.see("open", FLAG, .5) == .1  # and it does not turn the robot back
+    # And it does not turn the robot back.
+    assert drive_under_the_arm(gate, lambda x: ("open", FLAG)) == "to_finish"
+
+
+def test_long_wait_before_the_lidar_sees_something_does_not_count():
+    gate = Gate()
+    assert gate.see("closed", POST, 25.) is None
+    assert gate.see("open", FLAG, 30.) == pytest.approx(20., abs=.2)
 
 
 @pytest.mark.parametrize("camera, scan", [(None, FLAG), ("closed", POST)])

@@ -40,7 +40,6 @@ REPEAT_S = 5.  # the same message is written at most this often
 STUCK_S = 2.  # Guided and enable_control take up to about 1 s after a normal stop
 STEP_M, STEP_RAD = .01, .03  # smaller changes of /odom do not count as motion
 SILENT_S = 1.
-SAME_TICK_S = .2  # the controller publishes its stage and its status together
 
 
 class RunLog:
@@ -78,18 +77,15 @@ class RunLog:
                 self.end(value, now)
             self.state = "idle"
         elif self.state == "idle":
-            self.begin(now)
+            self.reset(now)
+            self.state = "running"
+            self.attempt += 1
+            self.line(f"=== Attempt {self.attempt} begins, stage {self.stage}", now)
         after = "" if before is None or before in IDLE else f" (after {before})"
         self.line(f"status      {value}{after}", now)
         if value == "finished" and self.state == "running":
             self.end(value, now)
             self.state = "done"
-
-    def begin(self, now):
-        self.reset(now)
-        self.state = "running"
-        self.attempt += 1
-        self.line(f"=== Attempt {self.attempt} begins, stage {self.stage}", now)
 
     def count_stop(self, now):
         if self.state == "running" and self.status not in MOVING:
@@ -102,11 +98,8 @@ class RunLog:
         self.stage = value
         if self.state == "done" and value.startswith("start/"):
             # enabled:=true after the finish begins a new lap without "disabled" in between. The
-            # status of the new lap comes after the stage or just before it.
+            # controller publishes its stage first, so the status of the new lap is still to come.
             self.state = "idle"
-            if (self.status not in IDLE | {"finished"}
-                    and now - self.status_since < SAME_TICK_S):
-                self.begin(now)
         place = "" if self.correction is None else f"  | correction {self.correction}"
         self.line(f"stage       {value}  | {self.metres:.2f} m driven{place}", now)
 
@@ -230,9 +223,10 @@ class RunLogNode(Node):
                    f"ROS {os.environ.get('ROS_DISTRO')}, domain {os.environ.get('ROS_DOMAIN_ID', 0)}")
         self.log = RunLog(self.write)
         latched = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        for topic, handler in (("/autorace_lap/status", self.log.on_status),
-                               ("/lane_guard/status", self.log.on_status),
-                               ("/autorace_lap/stage", self.log.on_stage)):
+        # The executor serves them in this order: the stage before the status of the same tick.
+        for topic, handler in (("/autorace_lap/stage", self.log.on_stage),
+                               ("/autorace_lap/status", self.log.on_status),
+                               ("/lane_guard/status", self.log.on_status)):
             self.create_subscription(
                 String, topic, lambda msg, handler=handler: handler(msg.data, self.now()), latched)
         for name in ("signal", "first_block", "free_cell", "barrier", "correction"):
