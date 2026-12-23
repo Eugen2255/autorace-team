@@ -170,10 +170,10 @@ ros2 param set /lane_controller enabled false
 
 ## Пассивная проверка датчиков robocar
 
-После запуска штатных нод и драйвера камеры выполните проверку на Orange Pi в домене команды. Например, для домена 17:
+После запуска штатных нод и драйвера камеры выполните проверку на Orange Pi в домене команды. На нашем роботе это домен 83:
 
 ```bash
-ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 17 --odom-heading
+ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 83 --odom-heading
 ```
 
 Проверка подписывается на ROS-топики и выводит JSON. В отчёте есть частота и возраст сообщений камеры, лидара, одометрии и IMU, доступность TF из кадра лидара в `base_link`, привод (`robocar_runtime`, в Gazebo `cmd_vel_adapter`) среди подписчиков `/cmd_vel` и издатели этого топика. Скан должен приходить в кадре `laser_frame`: другой runtime не примет. Код выхода `0` означает, что все проверки прошли. При сбое команда возвращает `1` и указывает причину в полях отчёта, например `future` при расхождении часов или `lidar_tf.pass: false` при отсутствии преобразования. Скан проверяется по тому же правилу, что в контроллере: если `widest_blind_arc_deg` больше 10°, робот с таким сканом не поедет. Драйвер STL‑19P пишет `NaN` там, где луч не вернулся, поэтому такая слепая зона возможна и при исправном лидаре. `ros2 bag record` и `ros2 topic echo` получателями `/cmd_vel` не считаются. До запуска контроллера список издателей `/cmd_vel` обычно пуст. Перед включением движения проверьте, что в нём только ожидаемый издатель.
@@ -224,7 +224,7 @@ ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 17 --odom-head
 
 ## Запуск на реальном robocar
 
-На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true`. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`.
+На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true`. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`, на нашем роботе — 83.
 
 **Установка на Orange Pi (Ubuntu 22.04, Humble).** Симулятор на роботе не нужен, поэтому его пакет `robot_bringup` пропускаем:
 
@@ -235,9 +235,10 @@ cd ~/autorace_ws
 rosdep install --from-paths src/autorace-team --ignore-src --rosdistro humble -y \
   --skip-keys "ament_python robot_bringup"
 colcon build --symlink-install --packages-select autorace_lane
-source ~/ardu_ws/install/setup.bash   # ardupilot_msgs и robocar_runtime
-source ~/autorace_ws/install/setup.bash
+source ~/robocar_env.sh   # рабочие области и домен 83
 ```
+
+Файл `~/robocar_env.sh` уже есть на роботе. [Что в нём](../evidence/2026-12-22-robocar-bringup/README.md#команды-для-запуска-в-домене-83)
 
 У `ros2 topic echo` в Humble нет ключа `--timeout` из руководства курса. Вместо него пишите `timeout 5 ros2 topic echo ...`. [Что проверено на Humble](../evidence/2026-12-23-humble-check/README.md)
 

@@ -28,7 +28,7 @@
 ### Как поднять пределы на роботе
 
 ```bash
-cd ~/ardu_ws/src/robocar_runtime/robocar_runtime
+cd ~/robocar_runtime_ws/src/robocar_runtime/robocar_runtime
 cp core.py ~/core.py.course   # исходный файл
 sed -i 's/max(-0.1, min(0.1, v)), max(-0.3, min(0.3, w))/max(-0.3, min(0.3, v)), max(-0.8, min(0.8, w))/; s/(0.25, 0.75)/(0.25, 3.0)/' core.py
 diff ~/core.py.course core.py   # должны отличаться две строки, 112 и 115
