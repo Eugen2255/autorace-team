@@ -191,7 +191,7 @@ class LapController(Node):
 
     def forget_lane(self):
         self.lane_sample = self.lane_seen = None  # the newest one and the newest valid one
-        self.lane_middles = deque(maxlen=24)  # valid ones that have not been used on a straight
+        self.lane_middles = deque(maxlen=24)  # by both tapes, not used on a straight yet
 
     def waited(self, reason, now):
         """Seconds for which this reason has been holding the robot without a break."""
@@ -214,7 +214,10 @@ class LapController(Node):
         self.lane_sample = LaneSample(stamp, self.steady.now().nanoseconds, valid)
         if valid:
             self.lane_seen = LaneMiddle(self.lane_sample, msg.point.x, msg.point.y)
-            if stamp <= now + POSE_LEAD_NS:  # the pose of a later one would never come
+            # A middle by one tape is only as good as the measured camera. That is enough to steer
+            # by, but it may not turn the whole lane.
+            by_both_tapes = msg.point.z > 1
+            if by_both_tapes and stamp <= now + POSE_LEAD_NS:  # the pose of a later one never comes
                 self.lane_middles.append(self.lane_seen)
 
     def global_pose(self, pose, origin=None):
@@ -324,7 +327,8 @@ class LapController(Node):
 
     def bumps_command(self, pose, now, wall, dt):
         x, y, yaw = pose
-        if x <= .435 and y > 1.55 and abs(abs(yaw)-math.pi) <= .58:
+        # The zigzag ends at y = 1.6, but odometry that measures too little never gets there.
+        if x <= .435 and y > 1.2 and abs(abs(yaw)-math.pi) <= .58:
             self.enter("to_roadworks")
             return 0., 0., "transition"
         reason = self.lane_problem(now, wall)
@@ -474,7 +478,9 @@ class LapController(Node):
                 return
             self.lane_middles.popleft()
             at_frame = self.sensors.nearest_pose(sample.stamp_ns)
-            point = self.camera.road_point(center, row, image.height / image.width)
+            # The detector has taken the place of the camera beside the axis into account.
+            on_the_axis = replace(self.camera, lateral_m=0.)
+            point = on_the_axis.road_point(center, row, image.height / image.width)
             if at_frame is not None and point is not None:
                 lane.observe(*point, section_pose(self.global_pose(at_frame), anchor))
 

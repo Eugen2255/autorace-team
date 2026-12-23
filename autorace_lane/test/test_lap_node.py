@@ -195,7 +195,7 @@ def test_section_gets_the_corrected_place(lost):
 
 
 def test_gate_section_gets_each_lane_middle_once(lap):
-    lap.camera, lap.gate = CameraModel(lateral_m=0.), Mock()
+    lap.camera, lap.gate = CameraModel(lateral_m=.03), Mock()  # the detector takes it into account
     raw = PlanarPose(NOW, NOW, GATE[0] - .2 - START[0], GATE[1] - START[1], math.pi)
     lap.sensors.nearest_pose.return_value = raw
     lap.sensors.camera = SimpleNamespace(width=640, height=480)
@@ -239,11 +239,25 @@ def test_lane_middle_from_the_future_does_not_hide_the_others(lap):
     lane.observe.assert_called_once()
 
 
-def see_lane(node, stamp, center, row=.565):
+def test_middle_by_one_tape_steers_but_does_not_turn_the_lane(lap):
+    lap.camera, lane = CameraModel(), Mock()
+    lap.sensors.camera = SimpleNamespace(width=640, height=480)
+    lap.sensors.nearest_pose.return_value = lap.sensors.odometry[0]
+    put(lap, "bumps", tuple(lap.paths["bumps"][0, :3]))
+    see_lane(lap, NOW, .4, tapes=1.)
+    lap.observe_lane(lane, GATE)
+    lane.observe.assert_not_called()
+    (linear, angular), = drive(lap, .05)
+    assert linear == SPEED["bumps"] and angular > .1
+
+
+def see_lane(node, stamp, center, row=.565, tapes=2.):
     """The detector's message; without a lane its point is not a number."""
     msg = PointStamped()
     msg.header.stamp = Time(nanoseconds=stamp).to_msg()
-    msg.point.x, msg.point.y = (math.nan, math.nan) if center is None else (center, row)
+    if center is None:
+        center, row, tapes = math.nan, math.nan, 0.
+    msg.point.x, msg.point.y, msg.point.z = center, row, tapes
     node.on_center(msg)
 
 
@@ -436,6 +450,17 @@ def test_lost_lane_is_driven_by_odometry_after_a_stop(lap):
     assert lap.phase == "to_roadworks"
     x, y, _ = lap.global_pose(lap.sensors.odometry[0])
     assert math.dist((x, y), lap.paths["to_roadworks"][0, :2]) < lap_node.LOST_LANE_MPS
+
+
+@pytest.mark.parametrize("measured", [.92, .95, 1., 1.05])
+def test_zigzag_ends_for_odometry_that_measures_wrongly_too(lap, measured):
+    end = lap.paths["bumps"][-1]
+    place = START[:2] + measured * (end[:2] - START[:2])
+    put(lap, "bumps", (*place, end[2]))
+    for _ in range(20):
+        see_lane(lap, lap.time, .5)
+        drive(lap, .05)
+    assert lap.phase == "to_roadworks"
 
 
 def test_camera_takes_over_when_the_lane_is_seen_again(lap):

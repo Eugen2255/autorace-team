@@ -34,6 +34,12 @@ class CameraModel:
         return (self.forward_m + depth * (cosine - down * sine),
                 self.lateral_m - depth * (u - .5) / self.focal_width_ratio)
 
+    def axis_at(self, v, aspect):
+        """Image fraction u at which the road in the row v lies on the axis of the robot."""
+        down = (v - .5) * aspect / self.focal_width_ratio
+        drop = max(0., math.sin(self.pitch_rad) + down * math.cos(self.pitch_rad))
+        return .5 + self.lateral_m * self.focal_width_ratio * drop / self.height_m
+
 
 # ROS parameter name for each CameraModel field; the lane detector uses the same names.
 CAMERA_PARAMETERS = {

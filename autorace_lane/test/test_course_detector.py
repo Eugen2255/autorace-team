@@ -1,11 +1,16 @@
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import cv2
+from cv_bridge import CvBridge
 import numpy as np
+import pytest
 import yaml
 
-from autorace_lane.detector import DetectorConfig, detect
+from autorace_lane.detector import DetectorConfig, detect, lane_middle, overlay
 from autorace_lane.inspect_frames import detector_config
+from autorace_lane.node import LaneDetector
 
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -85,6 +90,41 @@ def test_one_tape_gives_the_middle_only_where_the_robot_looks():
     assert detect(far, CONFIG, prior_half_width=.30).center is None
     crossing = road((WHITE, (.20, -.02), (.60, -.42)))
     assert detect(crossing, CONFIG, prior_half_width=.30).center is None
+
+
+@pytest.mark.parametrize("camera_left", [.03, 0., -.03])
+def test_middle_is_measured_from_the_axis_of_the_robot(camera_left):
+    # The robot stands in the middle of the lane, its camera to the left or right of the axis.
+    config = replace(CONFIG, camera_lateral_m=camera_left)
+    bgr = road(*((colour, (.20, side * .30 - camera_left), (.80, side * .30 - camera_left))
+                 for colour, side in ((YELLOW, 1), (WHITE, -1))))
+    found = detect(bgr, config)
+    assert found.center[0] / 639 - .5 == pytest.approx(1.1 * camera_left, abs=.004)
+    x, y, tapes = lane_middle(found, config)
+    assert (x, y, tapes) == (pytest.approx(.5, abs=.004), found.center[1] / 479, 2)
+    # The cross of the debug picture lies on the found middle.
+    drawn = overlay(bgr, found, config)
+    column, row = round(found.center[0]), found.center[1]
+    assert tuple(drawn[row, column]) == (255, 160, 40)
+
+
+def test_middle_tells_how_many_tapes_show_it():
+    bgr = road((WHITE, (.20, -.30), (.70, -.30)))
+    assert lane_middle(detect(bgr, CONFIG, prior_half_width=.30), CONFIG)[2] == 1
+    x, y, tapes = lane_middle(detect(bgr, CONFIG), CONFIG)
+    assert np.isnan([x, y]).all() and tapes == 0
+
+
+def test_node_publishes_the_middle_with_the_number_of_tapes():
+    node = LaneDetector.__new__(LaneDetector)
+    node.config, node.bridge, node.last_pair, node.pitch_samples = CONFIG, CvBridge(), None, []
+    node.center_pub, no_one = Mock(), Mock(**{"get_subscription_count.return_value": 0})
+    node.debug_pub = node.yellow_pub = node.white_pub = no_one
+    bgr = cv2.imread(str(FIXTURES / "bump-and-arrow.png"))
+    node.on_image(node.bridge.cv2_to_imgmsg(bgr, "bgr8"))
+    point = node.center_pub.publish.call_args.args[0].point
+    assert (point.x, point.y, point.z) == lane_middle(detect(bgr, CONFIG), CONFIG)
+    assert point.z == 2
 
 
 def test_tapes_of_different_lanes_are_not_a_pair():

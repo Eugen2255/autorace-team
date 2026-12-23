@@ -13,9 +13,7 @@ def test_defaults_are_the_simulated_camera():
 
 
 def test_detector_reads_the_same_parameter_names():
-    detector_fields = {field for field in DetectorConfig.__dataclass_fields__}
-    shared = set(CAMERA_PARAMETERS) - {"camera_lateral_m"}
-    assert shared <= detector_fields
+    assert set(CAMERA_PARAMETERS) <= set(DetectorConfig.__dataclass_fields__)
 
 
 @pytest.mark.parametrize("ahead, left", [(.35, 0.), (.60, .12), (.22, -.08)])
@@ -30,8 +28,18 @@ def test_road_point_is_where_the_camera_sees_it(ahead, left):
     assert camera.road_point(u, v, aspect) == pytest.approx((ahead, left))
 
 
+@pytest.mark.parametrize("lateral", [.02, 0., -.00567])
+@pytest.mark.parametrize("row", [.45, .565, .9])
+def test_axis_of_the_robot_is_neither_left_nor_right(lateral, row):
+    camera, aspect = CameraModel(lateral_m=lateral), .75
+    _, left = camera.road_point(camera.axis_at(row, aspect), row, aspect)
+    assert left == pytest.approx(0.)
+
+
 def test_nothing_above_the_horizon_is_on_the_road():
-    assert CameraModel().road_point(.5, .2, .75) is None
+    camera = CameraModel(lateral_m=.02)
+    assert camera.road_point(.5, .2, .75) is None
+    assert camera.axis_at(.2, .75) == .5
 
 
 @pytest.mark.parametrize("change", [

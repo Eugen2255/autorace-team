@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 
-# One lane middle seen by the camera is this accurate, and before the first one the lane is
+# One lane middle between two tapes is this accurate, and before the first one the lane is
 # expected to be this close to its place: metres across and radians.
 LANE_SIGMA_M = .01
 PRIOR_SIGMA = .10, .05

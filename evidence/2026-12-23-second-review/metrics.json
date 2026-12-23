@@ -1,0 +1,707 @@
+{
+ "laps_in_gazebo": {
+  "gazebo": "Jetty 10.5, no window, robocar_runtime 0.1.1 with 0.30 m/s, 0.80 rad/s, 3 rad/s2",
+  "laps": [
+   {
+    "lap": "plain",
+    "code": "fixed",
+    "camera_height_m_in_settings": 0.103,
+    "real_camera_height_m": 0.103,
+    "spoiled": "odometry scale 0.02, turn 0.005, drift 4; put down 4 deg and 2 cm askew; light on the right",
+    "finish_after_start_s": 168.7,
+    "least_lane_clearance_cm": 4.6,
+    "last_turn_lane_clearance_cm": 8.0,
+    "strict_check": "passed",
+    "first": "right",
+    "occupied": "left",
+    "selected": "right",
+    "samples": 4391,
+    "sim_time_s": 174.31,
+    "peak_speed_mps": 0.3,
+    "brake_zone_clearance_m": 0.0202,
+    "brake_zone_axle_clearance_m": 0.1189,
+    "bump_max_z_m": [
+     0.0116,
+     0.0126
+    ],
+    "parking_clearance_m": 0.1427,
+    "gate_stop_line_gap_m": 0.0511,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1077,
+    "min_lane_clearance_m": 0.0456,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.062,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.012,
+    "worst_clearance_pose": [
+     61.6,
+     -0.14121,
+     1.62943
+    ]
+   },
+   {
+    "lap": "low",
+    "code": "fixed",
+    "camera_height_m_in_settings": 0.083,
+    "real_camera_height_m": 0.103,
+    "finish_after_start_s": 171.5,
+    "least_lane_clearance_cm": 5.0,
+    "last_turn_lane_clearance_cm": 5.6,
+    "strict_check": "passed with --axle-only",
+    "first": "left",
+    "occupied": "right",
+    "selected": "left",
+    "samples": 4454,
+    "sim_time_s": 176.839,
+    "peak_speed_mps": 0.3,
+    "brake_zone_clearance_m": -0.0476,
+    "brake_zone_axle_clearance_m": 0.1726,
+    "bump_max_z_m": [
+     0.0126,
+     0.0126
+    ],
+    "parking_clearance_m": 0.1429,
+    "gate_stop_line_gap_m": 0.0681,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1431,
+    "min_lane_clearance_m": 0.05,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.062,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.012,
+    "worst_clearance_pose": [
+     71.56,
+     -0.86209,
+     1.65407
+    ]
+   },
+   {
+    "lap": "lowold",
+    "code": "9f7d081",
+    "camera_height_m_in_settings": 0.083,
+    "real_camera_height_m": 0.103,
+    "finish_after_start_s": 169.8,
+    "least_lane_clearance_cm": -1.4,
+    "last_turn_lane_clearance_cm": -1.4,
+    "touch_samples": 83,
+    "strict_check": "failed: the robot still rolled 1 cm/s at most in the braking stop, then touched the tape"
+   }
+  ]
+ },
+ "lap_model": {
+  "camera": {
+   "9f7d081": [
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 171.1,
+     "stage": "finished",
+     "late_s": 0.05
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.7,
+     "time_s": 175.1,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2523598775598299,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.3,
+     "time_s": 171.7,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.1476401224401701,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.0,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.093,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -11.4,
+     "time_s": 173.8,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.08299999999999999,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 3.4,
+     "time_s": 171.6,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.123,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.9,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.33446175
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.30260825
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.3,
+     "time_s": 171.4,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": 0.01433,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     },
+     "camera_left_m": 0.02
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 3.2,
+     "time_s": 170.8,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.02567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     },
+     "camera_left_m": -0.02
+    }
+   ],
+   "fixed": [
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 3.4,
+     "time_s": 175.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2523598775598299,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 3.2,
+     "time_s": 171.7,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.1476401224401701,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.1,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.093,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.7,
+     "time_s": 171.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.08299999999999999,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.4,
+     "time_s": 171.6,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.123,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.4,
+     "time_s": 171.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.33446175
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 171.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.00567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.30260825
+     }
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.5,
+     "time_s": 171.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": 0.01433,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     },
+     "camera_left_m": 0.02
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 171.0,
+     "stage": "finished",
+     "late_s": 0.05,
+     "settings": {
+      "height_m": 0.103,
+      "forward_m": 0.065,
+      "lateral_m": -0.02567,
+      "pitch_rad": 0.2,
+      "focal_width_ratio": 0.318535
+     },
+     "camera_left_m": -0.02
+    }
+   ]
+  },
+  "odometry_without_block_correction": {
+   "9f7d081": [
+    {
+     "verdict": "not passed",
+     "lane_cm": 0.6,
+     "time_s": 108.0,
+     "stage": "bumps",
+     "late_s": 0.05,
+     "scale": 0.95,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "not passed",
+     "lane_cm": 0.6,
+     "time_s": 108.1,
+     "stage": "bumps",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.95,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 1.7,
+     "time_s": 191.1,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 0.98,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -0.6,
+     "time_s": 190.8,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.98,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.1,
+     "time_s": 172.2,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 0.99,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.1,
+     "time_s": 172.3,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.99,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.4,
+     "time_s": 172.1,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 1.01,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.4,
+     "time_s": 171.2,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 1.01,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 1.5,
+     "time_s": 192.6,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 1.02,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -0.9,
+     "time_s": 186.8,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 1.02,
+     "correct_by_blocks": false
+    }
+   ],
+   "fixed": [
+    {
+     "verdict": "on the tape",
+     "lane_cm": -6.3,
+     "time_s": 207.9,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 0.95,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -2.3,
+     "time_s": 212.9,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.95,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -0.3,
+     "time_s": 192.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 0.98,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -1.2,
+     "time_s": 195.7,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.98,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 3.3,
+     "time_s": 173.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 0.99,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.7,
+     "time_s": 173.3,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 0.99,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.4,
+     "time_s": 171.6,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 1.01,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.4,
+     "time_s": 170.8,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 1.01,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.1,
+     "time_s": 194.3,
+     "stage": "finished",
+     "late_s": 0.05,
+     "scale": 1.02,
+     "correct_by_blocks": false
+    },
+    {
+     "verdict": "on the tape",
+     "lane_cm": -0.6,
+     "time_s": 186.7,
+     "stage": "finished",
+     "first_side": -1,
+     "occupied_cell": 0,
+     "late_s": 0.05,
+     "scale": 1.02,
+     "correct_by_blocks": false
+    }
+   ]
+  },
+  "crooked_camera": {
+   "settings_of_the_simulator": [
+    {
+     "verdict": "on the tape",
+     "lane_cm": -3.3,
+     "time_s": 170.9,
+     "stage": "finished",
+     "pitch_deg": 8.5
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.1,
+     "time_s": 171.6,
+     "stage": "finished",
+     "roll_deg": 2.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.3,
+     "time_s": 170.8,
+     "stage": "finished",
+     "roll_deg": -2.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 1.1,
+     "time_s": 171.4,
+     "stage": "finished",
+     "roll_deg": 3.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.2,
+     "time_s": 171.2,
+     "stage": "finished",
+     "yaw_deg": 3.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 1.6,
+     "time_s": 171.2,
+     "stage": "finished",
+     "yaw_deg": 5.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.0,
+     "time_s": 171.4,
+     "stage": "finished",
+     "lens": 0.8
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 1.8,
+     "time_s": 171.3,
+     "stage": "finished",
+     "pitch_deg": 13.2,
+     "roll_deg": 1.0,
+     "yaw_deg": 1.5,
+     "centre_px": [
+      -12.0,
+      10.0
+     ],
+     "lens": 0.87
+    }
+   ],
+   "calibrated": [
+    {
+     "verdict": "passed",
+     "lane_cm": 4.7,
+     "time_s": 170.9,
+     "stage": "finished",
+     "pitch_deg": 8.5
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.6,
+     "time_s": 171.5,
+     "stage": "finished",
+     "roll_deg": 2.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.3,
+     "time_s": 170.9,
+     "stage": "finished",
+     "roll_deg": -2.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 2.5,
+     "time_s": 171.4,
+     "stage": "finished",
+     "roll_deg": 3.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.3,
+     "time_s": 171.3,
+     "stage": "finished",
+     "yaw_deg": 3.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.7,
+     "time_s": 173.7,
+     "stage": "finished",
+     "yaw_deg": 5.0
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 5.0,
+     "time_s": 171.3,
+     "stage": "finished",
+     "lens": 0.8
+    },
+    {
+     "verdict": "passed",
+     "lane_cm": 4.5,
+     "time_s": 171.6,
+     "stage": "finished",
+     "pitch_deg": 13.2,
+     "roll_deg": 1.0,
+     "yaw_deg": 1.5,
+     "centre_px": [
+      -12.0,
+      10.0
+     ],
+     "lens": 0.87
+    }
+   ]
+  }
+ }
+}

@@ -3,6 +3,8 @@
 lap_model.py laps                 both layouts, with the raised and with the course limits
 lap_model.py late                 laps with odometry that comes up to 250 ms late
 lap_model.py roadworks RUNS [M]   random passages; the blocks are up to M metres off (default 0)
+lap_model.py camera               laps with a camera that is not where the settings say
+lap_model.py odometry             laps with a wrong wheel size and without the block correction
 
 The robot drives as commanded, within the limits of the runtime. The camera picture is drawn
 and goes through the real detector, the lidar rays are traced. cmd_session is not here: every
@@ -27,7 +29,7 @@ import yaml
 
 from autorace_lane.camera_model import CameraModel
 from autorace_lane.controller import LanePID, PIDConfig
-from autorace_lane.detector import detect
+from autorace_lane.detector import detect, lane_middle
 from autorace_lane.gate_finish import GateFinishConfig
 from autorace_lane.inspect_frames import detector_config
 from autorace_lane.lap_node import SPEED, LapController
@@ -71,6 +73,9 @@ class Trial:
     command_delay: int = 2  # steps
     scale: float = 1.  # of the travel in the odometry
     drift: float = 0.  # turn in the odometry that did not happen, radians per metre
+    correct_by_blocks: bool = True
+    settings: CameraModel = CameraModel()  # what the nodes are told about the camera
+    camera_left_m: float = 0.  # the camera stands so much farther to the left than in Gazebo
     place: tuple = START
     section: str = "start"
     error: tuple = (0., 0., 0.)  # of the place the robot believes in
@@ -88,8 +93,9 @@ class Model:
         self.trial, self.time_ns = trial, 10**9
         self.random = np.random.default_rng(trial.seed)
         self.track = track.Track(MESHES)
-        self.detector = detector_config(
-            yaml.safe_load(CONFIG.read_text())["lane_detector"]["ros__parameters"])
+        self.detector = replace(
+            detector_config(yaml.safe_load(CONFIG.read_text())["lane_detector"]["ros__parameters"]),
+            **{f"camera_{name}": value for name, value in vars(trial.settings).items()})
         self.pose, self.odometry = np.array(trial.place, float), np.zeros(3)
         self.velocity = np.zeros(2)
         self.commands = deque([(0., 0.)] * trial.command_delay)
@@ -111,8 +117,12 @@ class Model:
         node.steady, node.get_clock = clock, lambda: clock
         node.get_parameter = lambda name: SimpleNamespace(value=parameters[name])
         node.set_parameters = lambda new: parameters.update({p.name: p.value for p in new})
-        node.camera, node.marker_colors, node.correct_by_blocks = CameraModel(), ("green",), True
-        node.start_config = StartBrakeConfig(cruise_mps=SPEED["start"])
+        node.camera, node.marker_colors = self.trial.settings, ("green",)
+        node.correct_by_blocks = self.trial.correct_by_blocks
+        node.start_config = StartBrakeConfig(
+            cruise_mps=SPEED["start"], camera_height_m=node.camera.height_m,
+            camera_forward_m=node.camera.forward_m, camera_pitch_rad=node.camera.pitch_rad,
+            camera_focal_width_ratio=node.camera.focal_width_ratio)
         node.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
         node.roadworks = RoadworksConfig(speed_mps=SPEED["roadworks"])
         node.parking_config = ParkingConfig(travel_mps=SPEED["parking_lane"],
@@ -181,7 +191,8 @@ class Model:
             else:
                 sensors.scan = LaserObservation(taken, self.time_ns, value)
         if step % round(PICTURE_S / STEP_S) == 0 and self.camera_is_used():
-            self.see(self.track.camera_picture(self.pose, boxes), stamp)
+            aside = track.rotated(np.array([[0., self.trial.camera_left_m]]), self.pose[2])[0]
+            self.see(self.track.camera_picture(self.pose + (*aside, 0.), boxes), stamp)
 
     def camera_is_used(self):
         return self.node.phase not in ("roadworks", "to_parking", "finished")
@@ -197,9 +208,7 @@ class Model:
         self.half_width = found.half_width_m or self.half_width
         message = PointStamped()
         message.header.stamp = Time(nanoseconds=stamp).to_msg()
-        message.point.x = message.point.y = math.nan
-        if found.center is not None:
-            message.point.x, message.point.y = found.center[0] / 639, found.center[1] / 479
+        message.point.x, message.point.y, message.point.z = lane_middle(found, self.detector)
         node.on_center(message)
 
     def judge(self, boxes):
@@ -250,6 +259,11 @@ def one(trial):
     return Model(trial).run()
 
 
+def kind_of(result):
+    return ("contact" if result["contact"] else "not passed" if not result["passed"]
+            else "on the tape" if result["lane_cm"] < 0 else "passed")
+
+
 def random_roadworks(seed, off_m):
     """The place at the first block and its error are as bad as they may come out of the zigzag."""
     rng = np.random.default_rng(seed)
@@ -262,10 +276,26 @@ def random_roadworks(seed, off_m):
         error=tuple(rng.uniform(-1, 1, 3) * (.10, .06, .05)), seed=seed)
 
 
+def wrong_cameras():
+    real, turn = CameraModel(), math.radians(3)
+    for change in (
+        {}, {"pitch_rad": real.pitch_rad + turn}, {"pitch_rad": real.pitch_rad - turn},
+        {"height_m": real.height_m - .01}, {"height_m": real.height_m - .02},
+        {"height_m": real.height_m + .02},
+        {"focal_width_ratio": 1.05 * real.focal_width_ratio},
+        {"focal_width_ratio": .95 * real.focal_width_ratio},
+    ):
+        yield Trial(late_s=.05, settings=replace(real, **change))
+    for left in (.02, -.02):  # these are measured rightly
+        yield Trial(late_s=.05, camera_left_m=left,
+                    settings=replace(real, lateral_m=real.lateral_m + left))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("experiment", choices=("laps", "late", "roadworks"))
+    parser.add_argument("experiment",
+                        choices=("laps", "late", "roadworks", "camera", "odometry"))
     parser.add_argument("runs", type=int, nargs="?", default=50)
     parser.add_argument("off_m", type=float, nargs="?", default=0.)
     parser.add_argument("--processes", type=int, default=4)
@@ -275,13 +305,17 @@ def main():
         trials = [replace(t, limits=limits) for limits in (RAISED, COURSE) for t in layouts]
     elif args.experiment == "late":
         trials = [replace(t, late_s=late) for late in (.05, .1, .15, .2, .25) for t in layouts[1:3]]
+    elif args.experiment == "camera":
+        trials = list(wrong_cameras())
+    elif args.experiment == "odometry":
+        trials = [replace(t, late_s=.05, scale=scale, correct_by_blocks=False)
+                  for scale in (.95, .98, .99, 1.01, 1.02) for t in layouts[1:3]]
     else:
         trials = [random_roadworks(seed, args.off_m) for seed in range(args.runs)]
     kinds = Counter()
     with Pool(args.processes) as pool:
         for trial, result in zip(trials, pool.imap(one, trials)):
-            kind = ("contact" if result["contact"] else "not passed" if not result["passed"]
-                    else "on the tape" if result["lane_cm"] < 0 else "passed")
+            kind = kind_of(result)
             kinds[kind] += 1
             if args.experiment != "roadworks" or kind != "passed":
                 changed = {k: v for k, v in vars(trial).items() if v != getattr(Trial, k)}

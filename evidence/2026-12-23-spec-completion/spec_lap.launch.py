@@ -7,6 +7,7 @@ With runtime:=true the commands go autorace_lap -> cmd_session -> robocar_runtim
 for the Pixhawk -> Gazebo, as on the robot. robocar_runtime and ardupilot_msgs must be sourced.
 The heading always comes from the odometry, which can be spoiled: scale:=0.02 turn:=0.005 drift:=4.
 gap:=23 blinds the lidar over so many degrees, by default as on the robot, at gap_at:=-115.
+settings:=FILE is a file like robocar_real.yaml: tell the nodes of another camera than the real one.
 """
 
 from pathlib import Path
@@ -28,6 +29,8 @@ HERE = Path(__file__).resolve().parent
 
 def generate_launch_description():
     lane, sim = FindPackageShare("autorace_lane"), {"use_sim_time": True}
+    detector = PathJoinSubstitution([lane, "config", "lane_detector_2026.yaml"])
+    settings = LaunchConfiguration("settings")
     runtime = LaunchConfiguration("runtime")
     errors = ("scale", "turn", "drift")
     command = PythonExpression(["'/cmd_vel_request' if '", runtime, "' == 'true' else '/cmd_vel'"])
@@ -40,6 +43,7 @@ def generate_launch_description():
         DeclareLaunchArgument("log", default_value="/tmp/spec-lap"),
         *(DeclareLaunchArgument(name, default_value="0") for name in (*errors, "gap")),
         DeclareLaunchArgument("gap_at", default_value="-115"),
+        DeclareLaunchArgument("settings", default_value=detector),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
                 FindPackageShare("robot_bringup"), "launch", "autorace_2026.launch.py"])),
@@ -49,8 +53,7 @@ def generate_launch_description():
             }.items(),
         ),
         Node(package="autorace_lane", executable="lane_detector", output="screen", parameters=[
-            PathJoinSubstitution([lane, "config", "lane_detector_2026.yaml"]),
-            {"image_topic": "/camera/image_raw", "imu_topic": ""}, sim]),
+            detector, {"image_topic": "/camera/image_raw", "imu_topic": ""}, settings, sim]),
         # /odom_spoiled: travel along the heading of the IMU, as the autopilot's filter gives it.
         ExecuteProcess(output="screen", cmd=[
             "python3", str(HERE.parent / "2026-12-23-place-correction" / "spoil_odometry.py"),
@@ -67,7 +70,7 @@ def generate_launch_description():
                 "use_imu_heading": False,
                 "wait_for_autopilot": ParameterValue(runtime, value_type=bool),
                 "correct_by_blocks": ParameterValue(
-                    LaunchConfiguration("correct_by_blocks"), value_type=bool)}, sim]),
+                    LaunchConfiguration("correct_by_blocks"), value_type=bool)}, settings, sim]),
             Node(package="autorace_lane", executable="run_log", output="screen",
                  parameters=[{"run": LaunchConfiguration("log")}, sim]),
         ]),

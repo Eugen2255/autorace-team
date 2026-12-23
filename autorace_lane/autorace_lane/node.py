@@ -14,7 +14,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Image, Imu
 
-from .detector import DetectorConfig, detect, overlay
+from .detector import DetectorConfig, detect, lane_middle, overlay
 from .watchdog import usable_orientation
 
 
@@ -98,10 +98,7 @@ class LaneDetector(Node):
             self.get_logger().warning(f"Invalid camera frame: {err}", throttle_duration_sec=2.0)
             return
 
-        if detection.center is not None:
-            x, y = detection.center
-            center.point.x = x / (msg.width - 1)
-            center.point.y = y / (msg.height - 1)
+        center.point.x, center.point.y, center.point.z = lane_middle(detection, self.config)
         self.center_pub.publish(center)
         if self.debug_pub.get_subscription_count():
             self.publish_image(self.debug_pub, overlay(bgr, detection, self.config), "bgr8", msg)

@@ -6,6 +6,8 @@ import math
 import cv2
 import numpy as np
 
+from .camera_model import CAMERA_PARAMETERS, CameraModel
+
 
 @dataclass(frozen=True)
 class DetectorConfig:
@@ -23,6 +25,7 @@ class DetectorConfig:
     max_tape_run_width: float = 0.12
     camera_height_m: float = 0.103
     camera_forward_m: float = 0.065
+    camera_lateral_m: float = 0.0
     camera_pitch_rad: float = 0.20
     camera_focal_width_ratio: float = 0.318535
     single_tape_timeout_s: float = 0.0
@@ -47,7 +50,7 @@ class DetectorConfig:
         if not all(math.isfinite(value) and value > 0 for value in (
             self.camera_height_m, self.camera_forward_m,
             self.camera_pitch_rad, self.camera_focal_width_ratio,
-        )) or self.camera_pitch_rad >= math.pi / 2:
+        )) or self.camera_pitch_rad >= math.pi / 2 or not math.isfinite(self.camera_lateral_m):
             raise ValueError("Invalid ground-projection parameters")
         if not math.isfinite(self.single_tape_timeout_s) or self.single_tape_timeout_s < 0:
             raise ValueError("Invalid single-tape timeout")
@@ -60,6 +63,11 @@ class DetectorConfig:
                 for lo, hi, limit in zip(lower, upper, (179, 255, 255))
             ):
                 raise ValueError("Invalid OpenCV HSV bounds")
+
+    @property
+    def camera(self):
+        return CameraModel(**{field: getattr(self, name)
+                              for name, field in CAMERA_PARAMETERS.items()})
 
 
 @dataclass(frozen=True)
@@ -314,6 +322,20 @@ def detect(bgr, config, pitch=0.0, prior_half_width=None):
     )
 
 
+def lane_middle(detection, config):
+    """The middle of the lane for the controllers: x, y and the number of tapes that show it.
+
+    x and y are fractions of the picture. The place of the camera beside the axis of the robot is
+    taken out of x: at 0.5 the middle lies straight ahead of the robot.
+    """
+    if detection.center is None:
+        return math.nan, math.nan, 0.
+    height, width = detection.yellow_mask.shape
+    x, y = detection.center[0] / (width - 1), detection.center[1] / (height - 1)
+    x += .5 - config.camera.axis_at(y, height / width)
+    return min(1., max(0., x)), y, 2. if detection.reason == "ok" else 1.
+
+
 def overlay(bgr, detection, config):
     """Draw measurements, interpolated points, and the controller reference."""
     image = bgr.copy()
@@ -329,14 +351,12 @@ def overlay(bgr, detection, config):
             if np.isfinite(x):
                 cv2.circle(image, (round(x), int(row)), 4, color, -1 if np.isfinite(observed) else 1)
 
-    if detection.center is not None:
-        x, y = detection.center
-        target_x = round(config.target_x * (width - 1))
-        cv2.line(image, (round(x), y), (target_x, y), (255, 210, 40), 2)
+    x, y = detection.center or (None, round(config.lookahead_y * (height - 1)))
+    beside = config.camera.axis_at(y / (height - 1), height / width) - .5
+    target = (round((config.target_x + beside) * (width - 1)), y)
+    if x is not None:
+        cv2.line(image, (round(x), y), target, (255, 210, 40), 2)
         cv2.circle(image, (round(x), y), 8, (0, 200, 0), -1)
-    else:
-        y = round(config.lookahead_y * (height - 1))
-    target = (round(config.target_x * (width - 1)), y)
     cv2.drawMarker(image, target, (255, 160, 40), cv2.MARKER_CROSS, 22, 2)
     color = (90, 235, 90) if detection.center is not None else (100, 130, 255)
     cv2.putText(image, detection.reason, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 0, 0), 4)

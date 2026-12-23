@@ -19,6 +19,7 @@ lane_detector:
     # Robocar camera pose and fx / image width from the 2026 simulator.
     camera_height_m: 0.103
     camera_forward_m: 0.065
+    camera_lateral_m: -0.00567
     camera_pitch_rad: 0.20
     camera_focal_width_ratio: 0.318535
     imu_topic: /imu
