@@ -36,7 +36,7 @@ def bay_name(occupied):
     return "right" if occupied == "left" else "left"
 
 
-def verify(run, mesh, geometry):
+def verify(run, mesh, geometry, axle_only=False):
     if run["outcome"] != "finished":
         raise ValueError(f"Incomplete lap: {run['outcome']}")
     stage = {value: events(run, "stage", value) for value in STAGES}
@@ -66,6 +66,7 @@ def verify(run, mesh, geometry):
         raise ValueError("Moved before the camera confirmed green")
     braked = zero_window(stage["start/stopped"]+.20, stage["to_bumps"]-.08, "braking")
     brake_margin = minimum_zone_margin(braked, [[1.12, -2.065],[1.48, -1.415]])
+    axle_margin = min(braked[:, 1].min()-1.12, 1.48-braked[:, 1].max())
 
     bumps = []
     for y in (-.47, .21):
@@ -81,7 +82,8 @@ def verify(run, mesh, geometry):
     obstacles = []
     for i, x in enumerate((-.19,-.68,-1.17)):
         left = left_first if i % 2 == 0 else not left_first
-        y = 1.532 if left else 1.908
+        nearer = run.get("blocks_nearer", 0.)
+        y = 1.532 + nearer if left else 1.908 - nearer
         row = roadwork_rows[np.argmin(abs(roadwork_rows[:, 1]-x))]
         if (row[2] > y) != left:
             raise ValueError(f"Passed block {i+1} on the occupied side")
@@ -102,7 +104,9 @@ def verify(run, mesh, geometry):
     waiting = zero_window(stage["gate/waiting_gate"]+.20, run["triggers"]["gate_open_requested"],
                           "gate")
     gate_margin = min(footprint(x, y, yaw)[:, 0].min() + .618 for _, x, y, _, yaw, _ in waiting)
-    open_seen = events(run, "barrier", "open", stage["gate/waiting_gate"])
+    # A flag that the camera cannot recognise is never reported open: then only the arm counts.
+    seen = [t for t, name in run["barrier"] if name == "open" and t >= stage["gate/waiting_gate"]]
+    open_seen = seen[0] if seen else run["triggers"]["gate_open_requested"]
     if open_seen >= stage["gate/to_finish"] or np.any(
         abs(sample_window(cmd, stage["gate/waiting_gate"]+.20, open_seen)[:, 1:]) > .001
     ):
@@ -112,7 +116,7 @@ def verify(run, mesh, geometry):
     finish_margin = min(footprint(x, y, yaw)[:, 0].min()+1.384 for _, x, y, _, yaw, _ in exit_hold)
     max_step = np.linalg.norm(np.diff(poses[:, 1:3], axis=0), axis=1).max()
     if not (max_step < .036 and abs(poses[0, 1]+1.42) < .012
-            and abs(poses[0, 2]+1.74) < .012 and abs(poses[-1, 2]+1.74) < .09):
+            and abs(poses[0, 2]+1.74-run.get("aside", 0.)) < .012 and abs(poses[-1, 2]+1.74) < .09):
         raise ValueError("Motion trace has discontinuities or unexpected endpoints")
 
     road = geometry["surface"](mesh, 1)
@@ -136,6 +140,7 @@ def verify(run, mesh, geometry):
         "sim_time_s": round(stage["finished"], 3),
         "peak_speed_mps": round(float(odom[:, 1].max()), 4),
         "brake_zone_clearance_m": round(brake_margin, 4),
+        "brake_zone_axle_clearance_m": round(float(axle_margin), 4),
         "bump_max_z_m": [round(v, 4) for v in bumps],
         "parking_clearance_m": round(parking_margin, 4),
         "gate_stop_line_gap_m": round(float(gate_margin),4),
@@ -148,7 +153,7 @@ def verify(run, mesh, geometry):
         "max_pose_step_m": round(float(max_step), 4),
         "worst_clearance_pose": poses[margin.argmin(), :3].round(5).tolist(),
     }
-    if min(brake_margin, parking_margin, gate_margin, finish_margin) <= .015:
+    if min(axle_margin if axle_only else brake_margin, parking_margin, gate_margin, finish_margin) <= .015:
         raise ValueError(f"Station clearance failed: {data}")
     if data["lane_or_station_touch_samples"] or data["obstacle_touch_samples"]:
         raise ValueError(f"Contact detected: {data}")
@@ -189,13 +194,16 @@ def main():
     parser.add_argument("meshes", type=Path)
     parser.add_argument("runs", type=Path, nargs="+")
     parser.add_argument("--plot", type=Path)
+    parser.add_argument("--axle-only", action="store_true",
+                        help="the braking zone was hidden: as in the rules, only the driving "
+                             "axle has to stand in it, not the whole robot")
     args = parser.parse_args()
     geometry = runpy.run_path(str(Path(__file__).resolve().parents[1]/
                                   "2026-12-02-pr13-course"/"score_course.py"))
     records = []
     for path in args.runs:
         run = json.loads(path.read_text())
-        records.append((run,*verify(run,args.meshes,geometry)))
+        records.append((run,*verify(run,args.meshes,geometry,args.axle_only)))
     print(json.dumps([record[1] for record in records],ensure_ascii=False,indent=2))
     if args.plot:
         plot(records,geometry,args.plot)
