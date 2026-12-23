@@ -6,7 +6,7 @@
 
 | Узел | Конфигурация | Наблюдение |
 |---|---|---|
-| Orange Pi 5 | Orange Pi Ubuntu 22.04 Jammy, `arm64`, microSD, ROS 2 Humble | Загрузка с `/dev/mmcblk1p1`, вход по локальному SSH и по NetBird подтверждён. |
+| Orange Pi 5 | Ubuntu 22.04.5 LTS (Jammy), `arm64`, microSD, ROS 2 Humble | Загрузка с `/dev/mmcblk1p1`, вход по локальному SSH и по NetBird подтверждён. 23 декабря на месте все четыре рабочие области, а пользователь входит в группы `dialout` и `video`. |
 | USB-камера Global Shutter | `v4l2_camera`, `/dev/video0`, `/camera/image_raw` | ROS 2 получал кадры 640 × 480 в `rgb8` около **30 Гц**. Драйвер принимал `YUYV` и преобразовывал его в `rgb8`. |
 | Waveshare STL‑19P | `ldlidar_stl_ros2` с профилем `LDLiDAR_LD19`, UART0-M2, `/dev/ttyS0` на 230400 бод | `/scan` работал стабильно на **10 Гц**. В приведённом измерении период составлял 99–101 мс. |
 | Pixhawk | Учебная сборка Rover 4.7.2 с DDS, TELEM1 через UART3-M0, `/dev/ttyS3` на 115200 бод, DDS-домен 23 | Agent установил DDS-сеанс. ROS 2 получил `/ap/status` в домене 23. |
@@ -114,7 +114,8 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 
 - Сообщение `/odom` получено с `frame_id: odom` и `child_frame_id: base_footprint`. На неподвижном роботе `linear.x` был около −0,0014 м/с. В шести выведенных окнах частота составляла 9,75–9,83 Гц, интервалы между сообщениями — 82–125 мс.
 - `tf2_echo odom base_footprint` сначала ждал кадр, затем напечатал четыре преобразования с последовательными метками времени. Наличие динамического TF подтверждено.
-- `robot_state_publisher` загрузил сегмент `laser_frame`. Вывод запросов `base_link → laser_frame` и `odom → laser_frame` пока не сохранён.
+- Получен статический TF `base_link → laser_frame`. Смещение в модели составляет `[-0.130, 0.000, 0.114]` м, поворот вокруг Z — 180°. Направление и положение лидара на корпусе предстоит сверить с моделью.
+- Получен сквозной TF `odom → laser_frame`. По семи выборкам размах X составил 2 мм, Y — 1 мм. Угол вокруг Z изменился на 0,56° за 6 с. Движение корпуса в этот интервал отдельно не фиксировали.
 - Сообщение `sequence size exceeds remaining buffer` повторилось при запуске нод и в ROS 2 CLI. Одометрия и динамический TF при этом поступали.
 
 ## Ревью кода и порядок исправлений
@@ -155,7 +156,8 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 - [ ] Повторить замер пауз между кадрами и локализовать сообщение `sequence size exceeds remaining buffer`. Сравнить вывод ROS 2 CLI в том же домене при запущенном и остановленном Agent на разоружённом роботе.
 - [ ] Проверить изоляцию командного ROS-домена, калибровку камеры и направление `laser_frame` на физическом роботе.
 - [x] Запустить штатный `robocar_runtime`, получить `/odom` и проверить динамический TF `odom → base_footprint` на неподвижном роботе.
-- [ ] Проверить `base_link → laser_frame` и `odom → laser_frame`, затем выполнить пассивную проверку командой `ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 23 --odom-heading`. Контроллер берёт курс из одометрии: ориентация из `/ap/imu/experimental/data` для этого не годится, в [Rover 4.7.2](https://github.com/ArduPilot/ardupilot/blob/Rover-4.7.2/libraries/AP_DDS/AP_DDS_Client.cpp) она записана в осях NED и в другом порядке полей. Поверните робота на 90° и сравните с курсом в `/odom`: в симуляторе ошибка 16° к концу зигзага не дала контроллеру перейти к стройке.
+- [x] Получить `base_link → laser_frame` и `odom → laser_frame`.
+- [ ] Выполнить пассивную проверку командой `ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 23 --odom-heading`. Контроллер берёт курс из одометрии: ориентация из `/ap/imu/experimental/data` для этого не годится, в [Rover 4.7.2](https://github.com/ArduPilot/ardupilot/blob/Rover-4.7.2/libraries/AP_DDS/AP_DDS_Client.cpp) она записана в осях NED и в другом порядке полей. Поверните робота на 90° и сравните с курсом в `/odom`: в симуляторе ошибка 16° к концу зигзага не дала контроллеру перейти к стройке.
 - [ ] Записать `/scan` на полигоне и посмотреть `widest_blind_arc_deg` в `check_robocar_sensors`. Драйвер STL‑19P пишет `NaN` там, где луч не вернулся. При слепой зоне шире 10° контроллер не поедет.
 - [ ] Поднять пределы `robocar_runtime`: из архива курса он пропускает только 0,10 м/с и 0,30 рад/с, и круг по расчётной модели занимает около 258 с при лимите 240 с. [Что изменить](../2026-12-23-humble-check/README.md#как-поднять-пределы-на-роботе)
 - [ ] Прочитать `CRUISE_SPEED`, `CRUISE_THROTTLE` и `MOT_THR_MAX` на Pixhawk. С пробными значениями курса 0,1 / 35 / 40 потолок скорости около 0,11 м/с, а на старте контроллер просит 0,28 м/с. В симуляторе с таким потолком круг занимает 231 с из 240 с, а бонус за разгон теряется. [Замеры](../2026-12-23-lap-speed/README.md)
