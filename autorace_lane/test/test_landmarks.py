@@ -65,3 +65,33 @@ def test_blocks_far_away_are_not_used():
 def test_large_disagreement_is_not_trusted(error):
     estimate = np.add(ENTRY, (*error, 0.))
     assert look(ENTRY, estimate, block_centres(1, CONFIG), 1) is None
+
+
+PARKING = -.68, .72, math.pi / 2
+
+
+@pytest.mark.parametrize("shift_m", [-.045, -.02, 0., .02, .045])
+def test_displaced_blocks_beyond_the_roadworks_do_not_turn_the_robot(shift_m):
+    blocks = block_centres(-1, CONFIG) + np.array([[0., shift_m], [0., -shift_m], [0., shift_m]])
+    points = from_local(lidar_hits(PARKING, blocks[1:]), *PARKING)
+    free = find_place(points, PARKING, -1, CONFIG)
+    assert (abs(math.degrees(free.dyaw)) > 3.) == bool(shift_m)
+    held = find_place(points, PARKING, -1, CONFIG, beyond=True)
+    if abs(shift_m) > .03:
+        assert held is None  # they do not fit the heading: the odometry alone is better
+    else:
+        assert abs(math.degrees(held.dyaw)) < .6
+        assert math.hypot(held.dx, held.dy) < .02
+
+
+def test_wrong_heading_beyond_the_roadworks_is_corrected_little_by_little():
+    estimate = np.add(PARKING, (.05, -.04, math.radians(4.)))
+    blocks, errors = block_centres(-1, CONFIG)[1:], []
+    for _ in range(100):
+        points = from_local(lidar_hits(PARKING, blocks), *estimate)
+        fix = find_place(points, estimate, -1, CONFIG, beyond=True)
+        estimate = np.add(estimate, .3 * np.array([fix.dx, fix.dy, fix.dyaw]))
+        errors.append(abs(math.degrees(estimate[2] - PARKING[2])))
+    assert 3. < errors[0] < 4.
+    assert errors[-1] < 1.
+    assert estimate[:2] == pytest.approx(PARKING[:2], abs=.02)

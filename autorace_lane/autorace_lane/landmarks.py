@@ -39,6 +39,10 @@ MAX_TURN_RAD = .13
 # times longer, tens of milliseconds on the robot's computer.
 CLEAR_SHARE = .95
 CLEAR_RMS_M = .017
+# From beyond the roadworks only two blocks may be seen. If they stand a few centimetres off in
+# opposite directions, they look turned by up to 10 degrees. So from there the heading of the
+# odometry holds back the turn of the match, by so much for each point, square metres.
+TURN_STIFFNESS_M2 = .5
 # Farther away a centimetre in the place of a block turns into several centimetres in the
 # place of the robot, and the odometry alone is better.
 MAX_RANGE_M = 1.5
@@ -114,13 +118,14 @@ def around_the_blocks(points, config):
 
 
 def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=False,
-                 lidar=(0., 0.)):
+                 lidar=(0., 0.), beyond=False):
     """Fit the blocks to the lidar points around the roadworks, or return None.
 
     The points are track coordinates computed from the estimated place (x, y, yaw).
     The match starts from that place moved by guess. At the first look the layout is
     still a guess too, so both blocks nearest to the entry must be in sight. The lidar is
     given in the frame of the robot: from there it is seen which faces a block shows.
+    beyond tells that the robot has left the roadworks.
     """
     centres = block_centres(first_side, config)
     robot = np.asarray(place[:2], dtype=float)
@@ -148,7 +153,9 @@ def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=F
         information = rows.T @ rows
         if np.linalg.eigvalsh(information)[0] < 1e-3:
             return None
-        step = np.linalg.solve(information, rows.T @ targets)
+        hold = TURN_STIFFNESS_M2 * np.count_nonzero(used) if beyond else 0.
+        step = np.linalg.solve(information + np.diag((0., 0., hold)),
+                               rows.T @ targets - (0., 0., hold * turn))
         shift += step[:2]
         turn += step[2]
 
@@ -164,13 +171,13 @@ def match_blocks(points, place, first_side, config, guess=(0., 0.), first_look=F
     return Fix(float(shift[0]), float(shift[1]), float(turn), int(found), found / len(around), rms)
 
 
-def find_place(points, place, first_side, config, lidar=(0., 0.)):
+def find_place(points, place, first_side, config, lidar=(0., 0.), beyond=False):
     """Match the known block layout, or the better of the two while it is not known."""
     centres = np.vstack([block_centres(side, config) for side in (1, -1)])
     if np.hypot(*(centres - place[:2]).T).min() > MAX_RANGE_M:
         return None
     if first_side:
-        return match_blocks(points, place, first_side, config, lidar=lidar)
+        return match_blocks(points, place, first_side, config, lidar=lidar, beyond=beyond)
     best = None
     for guess in SEARCH_M:
         fixes = [match_blocks(points, place, side, config, guess, first_look=True, lidar=lidar)

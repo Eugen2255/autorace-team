@@ -77,15 +77,18 @@ class RunLog:
                 self.end(value, now)
             self.state = "idle"
         elif self.state == "idle":
-            self.reset(now)
-            self.state = "running"
-            self.attempt += 1
-            self.line(f"=== Attempt {self.attempt} begins, stage {self.stage}", now)
+            self.begin(now)
         after = "" if before is None or before in IDLE else f" (after {before})"
         self.line(f"status      {value}{after}", now)
         if value == "finished" and self.state == "running":
             self.end(value, now)
             self.state = "done"
+
+    def begin(self, now):
+        self.reset(now)
+        self.state = "running"
+        self.attempt += 1
+        self.line(f"=== Attempt {self.attempt} begins, stage {self.stage}", now)
 
     def count_stop(self, now):
         if self.state == "running" and self.status not in MOVING:
@@ -96,6 +99,12 @@ class RunLog:
         if value == self.stage:
             return
         self.stage = value
+        if self.state == "done" and value.startswith("start/"):
+            # enabled:=true after the finish begins a new lap without "disabled" in between. The
+            # status may come before the stage or after it.
+            self.state = "idle"
+            if self.status not in IDLE | {"finished"}:
+                self.begin(now)
         place = "" if self.correction is None else f"  | correction {self.correction}"
         self.line(f"stage       {value}  | {self.metres:.2f} m driven{place}", now)
 

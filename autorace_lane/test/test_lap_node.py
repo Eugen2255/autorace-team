@@ -392,6 +392,23 @@ def test_disabling_cancels_the_request_to_start_without_the_signal(lap):
     assert lap.parameters["start_without_signal"]
 
 
+@pytest.mark.parametrize("enabled, kept", [(True, True), (False, False)])
+def test_request_given_after_the_finish_is_for_the_next_start(lap, enabled, kept):
+    lap.observation = Mock(return_value=None)
+    lap.start.state = "stopped"
+    lap.enter("finished")
+    lap.switch.is_over = True
+    lap.parameters["start_without_signal"] = True
+    drive(lap, .5)
+    assert lap.parameters["start_without_signal"]
+    enable(lap, enabled)
+    lap.tick()
+    assert lap.stage().startswith("start/")
+    assert lap.parameters["start_without_signal"] is kept
+    if kept:
+        assert drive(lap, 1.)[-1][0] > 0
+
+
 def test_missed_braking_zone_does_not_stop_the_lap(lap):
     put(lap, "start", START)
     lap.start.state = "accelerating"

@@ -53,10 +53,6 @@ SPEED = {
 # Share of the error seen in one scan that is corrected at once. The lidar gives ten scans
 # a second, so the place settles within a second and the noise averages out.
 CORRECTION_GAIN = .3
-# From beyond the roadworks only two blocks may be seen. If they stand a few centimetres off in
-# opposite directions, they look turned by up to 10 degrees, so there the heading of the
-# odometry counts more.
-TURN_GAIN_BEYOND = .03
 
 # How long the robot stands before it goes on without the reading it waits for, seconds.
 LANE_PATIENCE_S = 1.5  # in all, then the zigzag is driven by odometry...
@@ -239,13 +235,11 @@ class LapController(Node):
         self.last_match = scan.stamp
         place = self.global_pose(raw)
         fix = find_place(self.survey_points((0., 0., 0.)), place, self.first_block,
-                         self.roadworks, self.sensors.lidar_at)
+                         self.roadworks, self.sensors.lidar_at,
+                         beyond=self.phase not in ("bumps", "to_roadworks", "roadworks"))
         if fix is None:
             return
-        is_beyond = self.phase not in ("bumps", "to_roadworks", "roadworks")
-        turn_gain = TURN_GAIN_BEYOND if is_beyond else CORRECTION_GAIN
-        self.move_to(raw, np.add(place, (CORRECTION_GAIN * fix.dx, CORRECTION_GAIN * fix.dy,
-                                         turn_gain * fix.dyaw)))
+        self.move_to(raw, np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw])))
 
     def move_to(self, raw, place):
         """Take the robot to be at this place on the track."""
@@ -590,10 +584,13 @@ class LapController(Node):
         wall = self.steady.now().nanoseconds
         dt = min(.10, max(0., (now - self.last_time) / 1e9))
         enabled = self.get_parameter("enabled").value
-        ended = self.switch.take_end()
+        was_over, ended = self.phase == "finished", self.switch.take_end()
         if ended:
             self.new_lap()
-        if self.sent_off and (ended or self.start.state not in ("waiting_green", "accelerating")):
+        # A request given after the finish is meant for the next start, unless it is called off.
+        is_for_the_next = was_over and (enabled or not ended)
+        if self.sent_off and not is_for_the_next and (
+                ended or self.start.state not in ("waiting_green", "accelerating")):
             # The robot is on its way: the request must not send it off at the next start too.
             self.set_parameters([Parameter("start_without_signal", value=False)])
         if now < self.last_time - CLOCK_STEP_NS:
