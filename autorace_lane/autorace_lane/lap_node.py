@@ -69,8 +69,8 @@ CLEAR_TICKS = 20
 # tries once more, by turns on a path that keeps farther from the blocks and on the usual one.
 RETREAT_TICKS = 120
 RETREAT_M, RETREAT_MPS = .18, .06
-WIDE_SLALOM = {"lateral_offset_m": .115, "speed_mps": .07,
-               "exit_shift_start_m": 1.70, "finish_m": 1.96}  # the last block may stand farther
+WIDE_SLALOM = {"lateral_offset_m": .105, "speed_mps": .07,
+               "exit_shift_start_m": 1.62, "finish_m": 2.0}  # the last block may stand farther
 # This path turns so sharply that the runtime's own limits allow it only at a crawl. The first
 # try is faster: with the raised limits it is enough, and a crawl takes 20 s longer.
 WIDE_AGAIN_MPS = .04
