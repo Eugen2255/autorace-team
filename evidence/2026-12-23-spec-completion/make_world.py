@@ -8,6 +8,7 @@ station so that its detector fails, while the station itself stays in place:
   lane    both tapes are covered for 0.9 m at the entry of the zigzag
   marker  the marker of the occupied cell is violet, and too narrow for the lidar's threshold
   flag    the flag of the barrier is blue and ends below the lidar's scan plane
+--dim 0.6 leaves so much of the light in the room; the lamps of the traffic light shine as before.
 The copy always has the walls of a room. Without them no beam of the lidar comes back while the
 robot stands on a speed bump with its nose up, and robocar_runtime does not let it drive on.
 """
@@ -40,6 +41,13 @@ def model(text, name):
     if found is None:
         raise ValueError(f"No model {name}")
     return found.group()
+
+
+def dimmed(text, share):
+    for kind, level in (("ambient", .75), ("diffuse", .9)):
+        old = f"<{kind}>{level} {level} {level} 1</{kind}>"
+        text = replace(text, old, old.replace(str(level), f"{share * level:.4f}"))
+    return text
 
 
 def light_on_the_right(text):
@@ -109,6 +117,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--light", choices=("left", "right"), default="left")
     parser.add_argument("--hide", nargs="*", choices=tuple(HIDE), default=())
+    parser.add_argument("--dim", type=float, default=1.)
     args = parser.parse_args()
     worlds = Path(get_package_share_directory("robot_bringup")) / "worlds"
     text = with_walls((worlds / "autorace_2026.sdf").read_text())
@@ -116,6 +125,8 @@ def main():
         text = light_on_the_right(text)
     for station in args.hide:
         text = HIDE[station](text)
+    if args.dim != 1.:
+        text = dimmed(text, args.dim)
     args.output.write_text(text)
 
 

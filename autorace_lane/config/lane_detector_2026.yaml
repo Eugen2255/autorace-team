@@ -12,7 +12,8 @@ lane_detector:
     min_observed_pairs: 4
     yellow_lower: [18, 115, 120]
     yellow_upper: [42, 255, 255]
-    white_lower: [0, 0, 232]
+    # The white tape has a brightness of about 240 here, the grey shoulder beside it 145.
+    white_lower: [0, 0, 160]
     white_upper: [179, 35, 255]
     projected_tape_tracking: true
     max_tape_run_width: 0.12

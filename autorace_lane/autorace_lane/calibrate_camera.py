@@ -234,8 +234,8 @@ def report(result):
     return "\n".join(lines)
 
 
-def take_pictures(node, topic, count=PICTURES, timeout_s=5.):
-    """Grey pictures taken from now on: a new subscription does not get the old ones."""
+def take_pictures(node, topic, count=PICTURES, timeout_s=5., encoding="mono8"):
+    """Pictures taken from now on: a new subscription does not get the old ones."""
     messages = []
     subscription = node.create_subscription(
         Image, topic, messages.append, qos_profile_sensor_data)
@@ -243,7 +243,7 @@ def take_pictures(node, topic, count=PICTURES, timeout_s=5.):
     while len(messages) < count and time.monotonic() < deadline:
         rclpy.spin_once(node, timeout_sec=.1)
     node.destroy_subscription(subscription)
-    return [CvBridge().imgmsg_to_cv2(message, "mono8") for message in messages[:count]]
+    return [CvBridge().imgmsg_to_cv2(message, encoding) for message in messages[:count]]
 
 
 def first_with_board(pictures):

@@ -40,6 +40,7 @@ class GateFinishConfig:
 # The stop line is 38 mm thick. The strokes of the word painted 13 cm before it are 10 mm
 # thick, and close to the camera they merge into a white band too.
 MIN_LINE_THICKNESS_M = .02
+LINE_HSV = (0, 0, 160), (179, 45, 255)  # as bright as the white tape in lane_detector_2026.yaml
 
 
 def stop_line_distance(bgr, camera=CameraModel()):
@@ -47,7 +48,7 @@ def stop_line_distance(bgr, camera=CameraModel()):
     h, w = bgr.shape[:2]
     top = int(.55 * h)
     roi = bgr[top:int(.98 * h), int(.27 * w):int(.73 * w)]
-    white = cv2.inRange(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), (0, 0, 220), (179, 45, 255))
+    white = cv2.inRange(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), *LINE_HSV)
     rows = np.flatnonzero((white != 0).mean(axis=1) >= .75)
     for band in reversed(np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)):
         if len(band) < 6 or band[-1] >= len(white) - 2:

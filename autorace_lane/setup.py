@@ -58,6 +58,7 @@ setup(
             "run_log = autorace_lane.run_log:main",
             "check_robocar_sensors = autorace_lane.check_robocar_sensors:main",
             "calibrate_camera = autorace_lane.calibrate_camera:main",
+            "check_colors = autorace_lane.check_colors:main",
         ],
     },
 )

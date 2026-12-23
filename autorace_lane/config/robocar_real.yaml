@@ -16,6 +16,16 @@
     camera_pitch_rad: 0.20
     camera_focal_width_ratio: 0.318535
 
+# Colours of the tapes in OpenCV HSV: hue 0-179, saturation 0-255, brightness 0-255. These are
+# the simulator's limits. Check them and the other colours on the track, after the calibration:
+#   ros2 run autorace_lane check_colors
+lane_detector:
+  ros__parameters:
+    yellow_lower: [18, 115, 120]
+    yellow_upper: [42, 255, 255]
+    white_lower: [0, 0, 160]
+    white_upper: [179, 35, 255]
+
 autorace_lap:
   ros__parameters:
     # The regulations allow a blue, green or white marker on the occupied cell.

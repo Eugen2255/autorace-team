@@ -703,5 +703,172 @@
     }
    ]
   }
+ },
+ "white_threshold": {
+  "old": {
+   "tape": 232,
+   "stop_line": 220
+  },
+  "new": {
+   "tape": 160,
+   "stop_line": 160
+  },
+  "frames": {
+   "source": "the stage pictures of the laps plain and low, fixtures/lane_frames_2026 and fixtures/gate_frames",
+   "all": 57,
+   "with_both_tapes": 44,
+   "with_the_stop_line": 7,
+   "brightness": [
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.2,
+    1.4,
+    1.6
+   ],
+   "both_tapes_232": [
+    0,
+    0,
+    0,
+    44,
+    44,
+    44,
+    44
+   ],
+   "both_tapes_160": [
+    44,
+    44,
+    44,
+    44,
+    44,
+    44,
+    34
+   ],
+   "stop_line_220": [
+    0,
+    0,
+    7,
+    7,
+    7,
+    7,
+    7
+   ],
+   "stop_line_160": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    0
+   ]
+  },
+  "laps": [
+   {
+    "lap": "dim",
+    "tape_threshold": 160,
+    "light": 0.6,
+    "white_tape_v": 193,
+    "spoiled": "odometry scale 0.02, turn 0.005, drift 4; put down 4 deg and 2 cm askew; light on the right",
+    "finish_after_start_s": 169.3,
+    "strict_check": "passed",
+    "first": "right",
+    "occupied": "left",
+    "selected": "right",
+    "samples": 4434,
+    "sim_time_s": 176.024,
+    "peak_speed_mps": 0.3,
+    "brake_zone_clearance_m": 0.0232,
+    "brake_zone_axle_clearance_m": 0.1154,
+    "bump_max_z_m": [
+     0.0116,
+     0.0126
+    ],
+    "parking_clearance_m": 0.1404,
+    "gate_stop_line_gap_m": 0.0494,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1056,
+    "min_lane_clearance_m": 0.0467,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.062,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.012,
+    "worst_clearance_pose": [
+     63.56,
+     -0.14661,
+     1.63116
+    ]
+   },
+   {
+    "lap": "dimold",
+    "tape_threshold": 232,
+    "light": 0.6,
+    "white_tape_v": 193,
+    "spoiled": "odometry scale 0.02, turn 0.005, drift 4; put down 4 deg and 2 cm askew; light on the right",
+    "finish_after_start_s": 198.5,
+    "strict_check": "failed: on the tape and touched a block",
+    "first": "right",
+    "occupied": "left",
+    "selected": "right",
+    "samples": 5128,
+    "sim_time_s": 203.784,
+    "peak_speed_mps": 0.3,
+    "brake_zone_clearance_m": -0.0031,
+    "brake_zone_axle_clearance_m": 0.1175,
+    "bump_max_z_m": [
+     0.0125,
+     0.0125
+    ],
+    "parking_clearance_m": 0.1402,
+    "gate_stop_line_gap_m": 0.0496,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1132,
+    "min_lane_clearance_m": -0.1131,
+    "lane_or_station_touch_samples": 562,
+    "min_obstacle_clearance_m": -0.002,
+    "obstacle_touch_samples": 1,
+    "max_pose_step_m": 0.012,
+    "worst_clearance_pose": [
+     58.88,
+     0.93329,
+     1.67601
+    ]
+   },
+   {
+    "lap": "norm",
+    "tape_threshold": 160,
+    "light": 1.0,
+    "white_tape_v": 243,
+    "finish_after_start_s": 167.6,
+    "strict_check": "failed: the wheels stood still 0.21 s after the braking stop, not 0.20 s; the numbers below are with 0.25 s",
+    "first": "left",
+    "occupied": "right",
+    "selected": "left",
+    "samples": 4354,
+    "sim_time_s": 172.841,
+    "peak_speed_mps": 0.3,
+    "brake_zone_clearance_m": 0.0179,
+    "brake_zone_axle_clearance_m": 0.0992,
+    "bump_max_z_m": [
+     0.0126,
+     0.0126
+    ],
+    "parking_clearance_m": 0.1446,
+    "gate_stop_line_gap_m": 0.053,
+    "gate_stationary_s": 2.16,
+    "finish_gap_m": 0.1102,
+    "min_lane_clearance_m": 0.05,
+    "lane_or_station_touch_samples": 0,
+    "min_obstacle_clearance_m": 0.062,
+    "obstacle_touch_samples": 0,
+    "max_pose_step_m": 0.012,
+    "worst_clearance_pose": [
+     67.2,
+     -0.86519,
+     1.65651
+    ]
+   }
+  ]
  }
 }
