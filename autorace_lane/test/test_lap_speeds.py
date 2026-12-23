@@ -1,12 +1,13 @@
 """The lap speeds must stay within what the route controllers can hold."""
 
 from collections import deque
+from dataclasses import replace
 import math
 
 import numpy as np
 import pytest
 
-from autorace_lane.lap_node import SPEED
+from autorace_lane.lap_node import RUNTIME_RPS, SPEED, WIDE_AGAIN_MPS, WIDE_SLALOM
 from autorace_lane.lap_paths import PathFollower, connections
 from autorace_lane.roadworks import RoadworksConfig, path_at, steering
 
@@ -72,3 +73,14 @@ def test_robot_keeps_to_the_slalom(side):
     worst = drive((0., 0., 0.), command,
                   lambda pose: abs(path_at(pose[0], side, config)[0] - pose[1]))
     assert worst < .010
+
+
+@pytest.mark.parametrize("wide, speed, turn_limit", [
+    ({}, SPEED["roadworks"], .80), (WIDE_SLALOM, WIDE_SLALOM["speed_mps"], .80),
+    (WIDE_SLALOM, WIDE_AGAIN_MPS, RUNTIME_RPS),  # so the last try needs no raised limits
+])
+def test_paths_around_the_blocks_can_be_driven(wide, speed, turn_limit):
+    config = replace(RoadworksConfig(), **wide)
+    path = np.array([path_at(x, 1, config) for x in np.arange(0., config.finish_m, .005)])
+    assert speed * abs(path[:, 2]).max() <= turn_limit
+    assert path_at(config.finish_m, 1, config) == pytest.approx((0., 0., 0.))

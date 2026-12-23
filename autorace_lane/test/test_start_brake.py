@@ -1,12 +1,18 @@
+from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import cv2
 import pytest
+from rclpy.time import Time
 
 from autorace_lane.start_brake import (
     SignalWatch, StartBrake, StartBrakeConfig, braking_entry_distance, lit_lamps,
     signal_color,
 )
+from autorace_lane.start_brake_node import OdomSample, StartBrakeNode
+from autorace_lane.watchdog import LaneSample
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "start_brake_frames"
@@ -160,3 +166,29 @@ def test_obstacle_on_the_line_needs_a_new_green():
     mission.hold(.50)  # already on the course: go on, but accelerate from rest
     assert mission.state == "accelerating"
     assert mission.command_speed(.50, .1, True) == pytest.approx(.032)
+
+
+def test_node_stops_for_good_when_the_clock_steps_back():
+    now = SimpleNamespace(ros=10**12, steady=10**9)
+    node = StartBrakeNode.__new__(StartBrakeNode)
+    node.get_clock = lambda: SimpleNamespace(now=lambda: Time(nanoseconds=now.ros))
+    node.steady = SimpleNamespace(now=lambda: Time(nanoseconds=now.steady))
+    node.mission, node.odometry = StartBrake(StartBrakeConfig()), deque(maxlen=8)
+    node.mission.state, node.last_tick_ns, node.last_state = "accelerating", now.ros, None
+    node.origin = OdomSample(now.ros, now.steady, 0., 0., 0.)
+    node.command_pub, node.state_pub, node.get_logger = Mock(), Mock(), Mock()
+
+    def tick():
+        now.ros += 50_000_000
+        now.steady += 50_000_000
+        node.frame = LaneSample(now.ros, now.steady, True)
+        node.lane_command = now.steady, .1, 0.
+        node.odometry.append(OdomSample(now.ros, now.steady, 0., 0., 0.))
+        node.tick()
+        return node.command_pub.publish.call_args.args[0].linear.x
+
+    assert tick() > 0
+    now.ros -= 10**9
+    assert tick() == 0
+    assert tick() == 0
+    assert node.mission.state == "time_reset"

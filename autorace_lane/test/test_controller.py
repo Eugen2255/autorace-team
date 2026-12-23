@@ -2,6 +2,7 @@ import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from geometry_msgs.msg import PointStamped
 import pytest
 from rclpy.time import Time
 
@@ -92,3 +93,19 @@ def test_run_ended_and_enabled_again_at_once_stops_the_robot():
         node.publish_command()
         speeds.append(node.velocity_pub.publish.call_args.args[0].linear.x)
     assert speeds == pytest.approx([.10, 0., .10])
+
+
+def test_same_frame_received_again_does_not_live_longer():
+    node, wall = LaneController.__new__(LaneController), SimpleNamespace(now=10**9)
+    node.pid, node.sample = LanePID(PIDConfig()), None
+    node.steady_clock = SimpleNamespace(now=lambda: Time(nanoseconds=wall.now))
+    msg = PointStamped()
+    msg.header.stamp = Time(nanoseconds=5 * 10**9).to_msg()
+    msg.point.x = msg.point.y = .5
+    node.on_center(msg)
+    wall.now += 10**9
+    node.on_center(msg)
+    assert node.sample.received_ns == 10**9
+    msg.header.stamp = Time(nanoseconds=6 * 10**9).to_msg()
+    node.on_center(msg)
+    assert node.sample.received_ns == 2 * 10**9

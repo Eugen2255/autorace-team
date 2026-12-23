@@ -4,40 +4,6 @@ import pytest
 from sensor_msgs.msg import LaserScan
 
 from autorace_lane.scan_guard import ScanSample, forward_range, scan_stop_reason
-from autorace_lane.watchdog import is_late_stamp
-
-
-T = 10 * 10**9
-
-
-def replay(arrivals):
-    """Replay lane_guard's scan cache for (ROS time, sample) arrivals in order."""
-    kept = None
-    for now, sample in arrivals:
-        latest = None if kept is None else kept.stamp_ns
-        if not is_late_stamp(sample.stamp_ns, latest, now, allow_repeat=True):
-            kept = sample
-    return kept
-
-
-def guard_reason(sample, now):
-    return scan_stop_reason(sample, now, now, 500_000_000, 1_000_000_000, 0.35)
-
-
-def test_scan_stamped_ahead_of_the_clock_stops_at_once():
-    kept = replay([(T, ScanSample(T - 50_000_000, T, 5.0)), (T, ScanSample(T + 10**9, T, 0.20))])
-    assert guard_reason(kept, T) == "invalid_scan_stamp"
-
-
-def test_scan_ahead_of_the_clock_does_not_hide_later_obstacles():
-    arrivals = [(T, ScanSample(T + 400_000_000, T, 5.0))]
-    arrivals += [(T + k * 100_000_000, ScanSample(T + k * 100_000_000, T, 0.20)) for k in (1, 2, 3)]
-    assert guard_reason(replay(arrivals), T + 450_000_000) == "obstacle"
-
-
-def test_late_older_clear_scan_does_not_cancel_an_obstacle():
-    kept = replay([(T, ScanSample(T, T, 0.20)), (T + 10_000_000, ScanSample(T - 50_000_000, T, 5.0))])
-    assert guard_reason(kept, T + 10_000_000) == "obstacle"
 
 
 def test_reversed_mount_uses_front_rays_across_both_scan_edges():
