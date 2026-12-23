@@ -40,6 +40,7 @@ REPEAT_S = 5.  # the same message is written at most this often
 STUCK_S = 2.  # Guided and enable_control take up to about 1 s after a normal stop
 STEP_M, STEP_RAD = .01, .03  # smaller changes of /odom do not count as motion
 SILENT_S = 1.
+SAME_TICK_S = .2  # the controller publishes its stage and its status together
 
 
 class RunLog:
@@ -101,9 +102,10 @@ class RunLog:
         self.stage = value
         if self.state == "done" and value.startswith("start/"):
             # enabled:=true after the finish begins a new lap without "disabled" in between. The
-            # status may come before the stage or after it.
+            # status of the new lap comes after the stage or just before it.
             self.state = "idle"
-            if self.status not in IDLE | {"finished"}:
+            if (self.status not in IDLE | {"finished"}
+                    and now - self.status_since < SAME_TICK_S):
                 self.begin(now)
         place = "" if self.correction is None else f"  | correction {self.correction}"
         self.line(f"stage       {value}  | {self.metres:.2f} m driven{place}", now)

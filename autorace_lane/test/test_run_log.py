@@ -84,9 +84,11 @@ def test_new_lap_right_after_the_finish_is_another_attempt(log, lines, stage_fir
 
 
 @pytest.mark.parametrize("stage_first", [True, False])
-def test_disabling_after_the_finish_is_not_an_attempt(log, lines, stage_first):
+@pytest.mark.parametrize("last", ["finished", "stale_scan"])
+def test_disabling_after_the_finish_is_not_an_attempt(log, lines, stage_first, last):
     log.on_status("forwarding", 1.)
     log.on_status("finished", 5.)
+    log.on_status(last, 6.)
     changes = [lambda: log.on_stage("start/waiting_green", 8.),
                lambda: log.on_status("disabled", 8.)]
     for change in changes if stage_first else changes[::-1]:

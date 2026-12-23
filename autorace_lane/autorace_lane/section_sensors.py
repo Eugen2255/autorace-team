@@ -17,7 +17,8 @@ from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orient
 
 CAMERA_MAX_AGE_NS = 400_000_000
 SCAN_MAX_AGE_NS = 400_000_000
-ODOMETRY_MAX_AGE_NS = 300_000_000
+ODOMETRY_MAX_AGE_NS = 350_000_000
+ODOMETRY_LATE_NS = 300_000_000  # with more there are ticks without a fresh pose
 POSE_LEAD_NS = 40_000_000  # a sample may be ahead of its pose by one odometry period
 ODOMETRY_LAG_NS = 2_000_000_000  # stamps that stay old for so long will not recover
 MOTION_SPAN_NS = 100_000_000  # the motion is measured over at least so long
@@ -241,7 +242,7 @@ class SectionSensors:
     def check_lag(self, stamp):
         """The runtime keeps its first offset between the clocks: a step of the clock stays."""
         age, wall = self.ros_now() - stamp, self.steady.now().nanoseconds
-        if age <= ODOMETRY_MAX_AGE_NS or self.fresh_odometry_ns is None:
+        if age <= ODOMETRY_LATE_NS or self.fresh_odometry_ns is None:
             self.fresh_odometry_ns = wall
         elif wall - self.fresh_odometry_ns >= ODOMETRY_LAG_NS:
             self.logger.warning(

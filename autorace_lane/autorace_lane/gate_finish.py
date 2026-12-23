@@ -130,9 +130,10 @@ LIDAR_DOUBTED_S = 20.
 # The reasons to go against one of the sensors: afterwards it does not stop the robot again.
 CAMERA_DOUBTED = "the flag is up and has left the scans, the camera sees something red in the lane"
 LIDAR_DOUBTED = "the camera sees that the arm is up, the lidar sees something else"
-# If one sensor alone has turned the robot back from under the arm so many times, and at the
-# line sees nothing, it is mistaken. The other one can release the robot for good then.
+# If one sensor alone has turned the robot back from under the arm so many times, and the other
+# one sees at the line that the arm is up, the first one is mistaken: it does not count any more.
 FALSE_RETURNS = 2
+LAST_READINGS = 6
 # The arm may come down again. Closer to it than this the robot could not stop before it.
 LAST_STOP_M = .20
 
@@ -201,6 +202,8 @@ class GateFinish:
         self.lowered, self.lowered_here = Run(), Run()
         self.arm, self.free = Run(), Run()  # the lidar's scans: the arm is there, it is not
         self.released_by = None
+        # Whether each sensor has seen the lowered arm in its last readings since the release.
+        self.lately = {name: deque(maxlen=LAST_READINGS) for name in ("camera", "lidar")}
         self.seen_back_by = set()  # sensors that have seen the arm come down again
         self.returns = {"camera": 0, "lidar": 0}  # because of this sensor alone
         self.doubted = set()  # sensors that do not turn the robot back any more
@@ -224,6 +227,7 @@ class GateFinish:
         if self.stage != "approach" and not self.watches_the_arm():
             return
         lowered = position in ("closed", "both")
+        self.lately["camera"].append(lowered)
         if lowered:
             self.lowered.add(stamp)
             self.closed_seen |= self.lowered.lasts(.1, stamp)
@@ -243,6 +247,7 @@ class GateFinish:
         if not (self.watches_the_arm() or self.stage == "approach" and self.line_seen):
             return
         lowered = arm_in_scan(self.lane.points(points) + (self.shift, 0.), self.config)
+        self.lately["lidar"].append(lowered)
         self.arm.go_on(lowered, stamp)
         self.arm_seen |= self.arm.lasts(.1, stamp)
         if not self.is_from_before_the_stop(stamp):
@@ -315,9 +320,14 @@ class GateFinish:
         return None
 
     def note_the_arm(self):
-        """Remember which sensors have seen the arm down again since the robot was released."""
-        self.seen_back_by |= {name for name, run in (("camera", self.closed), ("lidar", self.arm))
-                              if run.count >= 2} - self.doubted
+        """Remember which sensors have seen the arm down again since the robot was released.
+
+        One reading may be false: two in a row are needed, or half of the last ones.
+        """
+        self.seen_back_by |= {
+            name for name, readings in self.lately.items()
+            if all(list(readings)[-2:]) and len(readings) > 1 or 2 * sum(readings) >= LAST_READINGS
+        } - self.doubted
 
     def release(self, now):
         """The reason to drive on, or None; what one sensor alone gets wrong is not trusted."""
@@ -329,9 +339,10 @@ class GateFinish:
         doubted = {CAMERA_DOUBTED: "camera", LIDAR_DOUBTED: "lidar"}.get(reason)
         alone = min(self.seen_back_by) if len(self.seen_back_by) == 1 else None
         if alone and doubted is None and self.returns[alone] + 1 >= FALSE_RETURNS:
-            flag_is_up = self.opened.lasts(SURELY_OPEN_S, now)
+            # The lidar can only tell this if it sees the arm at all.
             arm_has_gone = self.arm_seen and self.free.lasts(LIDAR_FREE_S, now)
-            if arm_has_gone if alone == "camera" and self.arm_seen else flag_is_up:
+            flag_is_up = self.opened.lasts(SURELY_OPEN_S, now)
+            if arm_has_gone if alone == "camera" else flag_is_up:
                 doubted = alone
             elif (now - self.stopped_ns) / 1e9 < NOTHING_SEEN_S:
                 return None
@@ -340,7 +351,8 @@ class GateFinish:
         if doubted:
             self.doubted.add(doubted)
         self.seen_back_by.clear()
-        self.closed.clear()  # from now on only a new picture of the lowered arm counts
+        for readings in self.lately.values():
+            readings.clear()  # from now on only new ones count
         return reason
 
     def arm_came_back(self):

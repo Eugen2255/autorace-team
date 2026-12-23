@@ -1,3 +1,4 @@
+import itertools
 from pathlib import Path
 import math
 
@@ -383,7 +384,6 @@ def drive_under_the_arm(gate, sees):
 @pytest.mark.parametrize("before, at_the_line, nearer, last_wait", [
     ((("closed", FLAG),), ("open", POST), ("closed", POST), 3.),
     ((("closed", FLAG),), ("open", POST), ("both", POST), 3.),
-    ((("closed", POST),), ("open", POST), ("closed", POST), 1.),
     ((("closed", FLAG),), ("open", POST), ("open", FLAG), 1.),
 ])
 def test_sensor_that_is_mistaken_near_the_arm_turns_the_robot_back_only_twice(
@@ -413,13 +413,37 @@ def test_arm_that_both_sensors_see_turns_the_robot_back_every_time(scan_from):
     assert drive_under_the_arm(gate, lambda x: ("open", POST)) == "to_finish"
 
 
-def test_mistaken_sensor_does_not_hold_the_robot_without_the_other_one():
+@pytest.mark.parametrize("at_the_line", ["open", None])  # is the raised flag recognised?
+def test_camera_is_trusted_every_time_if_the_lidar_never_sees_the_arm(at_the_line):
     gate = Gate()
     gate.see("closed", POST, 4.)
-    for wait in (3., 3., 12., 12.):  # the raised flag is never recognised
-        assert gate.see(None, POST, 20.) == pytest.approx(wait, abs=.3)
+    for number in range(6):
+        waited = gate.see(at_the_line, POST, 20.)
+        assert waited == pytest.approx(12. if number > 1 else 3. if at_the_line is None else .5,
+                                       abs=.4)
         assert drive_under_the_arm(
-            gate, lambda x: ("closed" if x > .60 else None, POST)) == "waiting_gate"
+            gate, lambda x: ("closed" if x > .60 else at_the_line, POST)) == "waiting_gate"
+
+
+@pytest.mark.parametrize("sees", [
+    lambda number: ("closed" if number % 2 else None, POST),
+    lambda number: ("open", FLAG if number % 2 else POST),
+], ids=["camera", "lidar"])
+def test_arm_recognised_in_every_other_reading_turns_the_robot_back(sees):
+    gate, number = Gate(), itertools.count()
+    gate.see("closed", FLAG, 4.)
+    assert gate.see("open", POST, 20.) is not None
+    assert drive_under_the_arm(gate, lambda x: (
+        sees(next(number)) if x > .60 else ("open", POST))) == "waiting_gate"
+
+
+def test_single_false_readings_do_not_turn_the_robot_back():
+    gate, number = Gate(), itertools.count()
+    gate.see("closed", FLAG, 4.)
+    assert gate.see("open", POST, 20.) is not None
+    assert drive_under_the_arm(gate, lambda x: [
+        ("closed", POST), ("open", POST), ("open", FLAG), ("open", POST)
+    ][next(number) % 4]) == "to_finish"
 
 
 def test_camera_that_died_with_the_arm_in_sight_does_not_turn_the_robot_back():

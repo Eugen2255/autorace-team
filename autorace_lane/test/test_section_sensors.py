@@ -160,8 +160,9 @@ def test_late_odometry_keeps_the_previous_scan_until_it_is_too_old():
     assert sensors.readiness(later, later) is None
 
 
-def test_odometry_that_is_always_late_still_places_scans_and_pictures():
-    """The odometry comes 250 ms after the time of its stamp, scans and pictures at once."""
+@pytest.mark.parametrize("late_ms", [250, 298])
+def test_odometry_that_is_always_late_still_places_scans_and_pictures(late_ms):
+    """Scans and pictures come at once, the odometry so long after the time of its stamp."""
     sensors = sensors_with_a_good_scan()
     frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
     seen = scans = last = 0
@@ -172,10 +173,12 @@ def test_odometry_that_is_always_late_still_places_scans_and_pictures():
             sensors.on_scan(laser_scan(now))
             sensors.on_image(stamped(frame, now))
         before = sensors.scan.stamp
-        sensors.on_odom(odometry(now - 250 * MS, .001 * step, 0., 0.))
+        sensors.on_odom(odometry(now - late_ms * MS, .001 * step, 0., 0.))
         scans += sensors.scan.stamp != before
-        if step > 16:  # the first scan of the test is older than all that follow
+        if step > 20:  # the first scan of the test is older than all that follow
+            # The control tick may come just before the next sample too.
             assert sensors.readiness(now, now) is None
+            assert sensors.readiness(now + 19 * MS, now + 19 * MS) is None
         picture = sensors.picture(last, now)
         if picture is not None:
             last, _, pose = picture
@@ -287,7 +290,7 @@ def test_fast_camera_and_late_odometry_still_give_pictures():
 
 
 @pytest.mark.parametrize("ages_ms, warns", [
-    ([280] * 60, False), ([350] * 30, False), ([350] * 60, True), (([350] * 30 + [100]) * 3, False),
+    ([298] * 60, False), ([350] * 30, False), ([310] * 60, True), (([350] * 30 + [100]) * 3, False),
 ])
 def test_odometry_stamps_that_stay_old_are_reported(ages_ms, warns):
     sensors, time = make_sensors(False), SimpleNamespace(now=NOW)
