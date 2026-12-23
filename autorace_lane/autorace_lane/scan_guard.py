@@ -9,6 +9,12 @@ import numpy as np
 # A wider run of rays without a usable range (NaN or outside the sensor limits)
 # could hide an obstacle, so such a scan cannot clear the robot's path.
 MAX_BLIND_ARC_RAD = math.radians(10.01)  # 10 degrees and the rounding
+# The lap controller judges the gaps this far to each side of the direction of travel, seen from
+# the lidar. The nose sweeps nothing beyond 50 degrees, and the blocks, the parking cells and the
+# arm of the barrier are looked for within it too. A gap at the side does not stop the robot. In
+# a turn the tail swings out there, up to 20 cm from the lidar. Even a gap of 23 degrees, the
+# widest one measured on the robot, hides 8 cm there, and the narrowest block is 8.5 cm wide.
+TRAVEL_HALF_ANGLE_RAD = math.radians(60)
 
 
 @dataclass(frozen=True)
@@ -31,6 +37,16 @@ def widest_blind_arc(bearings, increment_rad, half_angle_rad=None):
     if half_angle_rad is not None:
         edges = np.clip(edges, -half_angle_rad, half_angle_rad)
     return max(0., float(np.diff(edges).max()) - abs(increment_rad))
+
+
+def blind_ahead_and_behind(scan, laser_yaw_rad):
+    """Return the widest blind arc of a scan in each of the robot's two directions of travel."""
+    ranges = np.asarray(scan.ranges)
+    usable = np.isposinf(ranges) | (ranges >= scan.range_min) & (ranges <= scan.range_max)
+    bearings = scan.angle_min + scan.angle_increment * np.flatnonzero(usable) + laser_yaw_rad
+    return tuple(
+        widest_blind_arc(bearings - direction, scan.angle_increment, TRAVEL_HALF_ANGLE_RAD)
+        for direction in (0., math.pi))
 
 
 def forward_range(scan, laser_yaw_rad, half_angle_rad):

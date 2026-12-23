@@ -5,8 +5,6 @@ import math
 
 import numpy as np
 
-from .scan_guard import MAX_BLIND_ARC_RAD, widest_blind_arc
-
 
 @dataclass(frozen=True)
 class RoadworksConfig:
@@ -89,8 +87,8 @@ def to_local(points, x, y, yaw):
 def laser_points(scan, x, y, yaw):
     """Transform valid laser returns into base coordinates.
 
-    Return None when the scan cannot clear the surroundings: too few usable rays
-    overall, or a blind sector wider than MAX_BLIND_ARC_RAD in any direction.
+    Return None for a faulty scan: a wrong geometry, something closer than the lidar can
+    measure, or too few usable rays overall. Gaps between the rays are judged apart.
     """
     if not (
         math.isfinite(scan.angle_min) and math.isfinite(scan.angle_increment)
@@ -101,8 +99,7 @@ def laser_points(scan, x, y, yaw):
     hits = (ranges >= scan.range_min) & (ranges <= scan.range_max)
     usable = hits | np.isposinf(ranges)
     angles = scan.angle_min + scan.angle_increment * np.arange(len(ranges)) + yaw
-    if (not len(ranges) or np.isneginf(ranges).any() or usable.mean() < .75
-            or widest_blind_arc(angles[usable], scan.angle_increment) > MAX_BLIND_ARC_RAD):
+    if not len(ranges) or np.isneginf(ranges).any() or usable.mean() < .75:
         return None
     return np.column_stack((x + ranges[hits] * np.cos(angles[hits]),
                             y + ranges[hits] * np.sin(angles[hits])))

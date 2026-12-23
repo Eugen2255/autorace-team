@@ -688,6 +688,18 @@ def test_robot_put_on_the_start_line_askew_follows_the_lane(lap, placed_deg, asi
     assert place[2] == pytest.approx(yaw, abs=.015)
 
 
+def test_robot_does_not_back_up_into_a_gap_of_the_scan(lap):
+    lap.sensors.shows_the_way = lambda linear, angular: linear > 0
+    lap.phase = "roadworks"
+    lap.command = Mock(return_value=(-.06, 0., "backing_up"))
+    lap.tick()
+    assert published(lap) == (0., 0.)
+    assert lap.waiting_for == "blind_behind"
+    lap.command = Mock(return_value=(.06, 0., "forwarding"))
+    lap.tick()
+    assert published(lap) == pytest.approx((.06, 0.))
+
+
 def test_late_odometry_does_not_shorten_the_look_ahead(lap):
     put(lap, "to_bumps", (1.6, START[1], 0.))
     raw = lap.sensors.odometry[0]

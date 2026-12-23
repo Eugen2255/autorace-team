@@ -3,7 +3,10 @@ import math
 import pytest
 from sensor_msgs.msg import LaserScan
 
-from autorace_lane.scan_guard import ScanSample, forward_range, scan_stop_reason
+from autorace_lane.scan_guard import (
+    ScanSample, blind_ahead_and_behind, forward_range, scan_stop_reason,
+)
+from gap_scan import scan_with_gap
 
 
 def test_reversed_mount_uses_front_rays_across_both_scan_edges():
@@ -69,6 +72,30 @@ def test_blind_run_across_the_scan_seam_is_measured_whole():
         if abs(math.remainder(-math.pi + i * scan.angle_increment, math.tau)) > math.radians(172):
             scan.ranges[i] = math.nan  # 16 deg blind run split by the array seam
     assert forward_range(scan, math.pi, math.radians(25)) is None
+
+
+@pytest.mark.parametrize("towards, width, ahead, behind", [
+    (0, 12, 12, 0), (180, 12, 0, 12), (90, 50, 0, 0),
+    (-115, 10.7, 0, .3), (-115, 23, 0, 6.5),  # measured on the robot
+    (60, 30, 15, 0), (-120, 30, 0, 15),  # only the part of a gap that lies in the way counts
+])
+@pytest.mark.parametrize("laser_yaw", [0., math.pi])
+def test_gap_is_judged_in_the_direction_where_it_lies(towards, width, ahead, behind, laser_yaw):
+    arcs = blind_ahead_and_behind(scan_with_gap(towards, width, laser_yaw), laser_yaw)
+    assert [math.degrees(arc) for arc in arcs] == pytest.approx([ahead, behind], abs=.6)
+
+
+def test_gaps_on_both_sides_of_the_way_are_not_added_up():
+    scan, other = scan_with_gap(-55, 8), scan_with_gap(55, 8)
+    scan.ranges = [min(pair) if all(map(math.isfinite, pair)) else math.nan
+                   for pair in zip(scan.ranges, other.ranges)]
+    ahead, _ = blind_ahead_and_behind(scan, math.pi)
+    assert math.degrees(ahead) == pytest.approx(8, abs=.6)
+
+
+def test_nothing_is_seen_ahead_or_behind_without_usable_rays():
+    arcs = blind_ahead_and_behind(scan_with_gap(0, 361), math.pi)
+    assert [math.degrees(arc) for arc in arcs] == pytest.approx([120, 120])
 
 
 @pytest.mark.parametrize(

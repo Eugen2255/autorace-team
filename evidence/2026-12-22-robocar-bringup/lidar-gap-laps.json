@@ -1,0 +1,58 @@
+[
+  {
+    "code": "07e45e4",
+    "gap_deg": 23,
+    "gap_towards_deg": -115,
+    "outcome": "stood still",
+    "first": "left",
+    "occupied": "right",
+    "stage": "start/waiting_green",
+    "status": "scan_unavailable",
+    "stood_still_s": 8.5,
+    "at_m": [
+      -1.42,
+      -1.74
+    ]
+  },
+  {
+    "code": "with the new rule",
+    "gap_deg": 23,
+    "gap_towards_deg": -115,
+    "outcome": "finished",
+    "first": "left",
+    "occupied": "right",
+    "sim_time_s": 172.486,
+    "min_lane_clearance_m": 0.054,
+    "min_obstacle_clearance_m": 0.064,
+    "lane_or_station_touch_samples": 0,
+    "obstacle_touch_samples": 0
+  },
+  {
+    "code": "with the new rule",
+    "gap_deg": 0,
+    "gap_towards_deg": null,
+    "outcome": "finished",
+    "first": "right",
+    "occupied": "left",
+    "sim_time_s": 173.86,
+    "min_lane_clearance_m": 0.0437,
+    "min_obstacle_clearance_m": 0.064,
+    "lane_or_station_touch_samples": 0,
+    "obstacle_touch_samples": 0
+  },
+  {
+    "code": "with the new rule",
+    "gap_deg": 23,
+    "gap_towards_deg": 180,
+    "outcome": "stood still",
+    "first": "left",
+    "occupied": "right",
+    "stage": "parking/survey_turn",
+    "status": "blind_behind",
+    "stood_still_s": 27.2,
+    "at_m": [
+      -1.717,
+      0.036
+    ]
+  }
+]

@@ -10,8 +10,9 @@ import pytest
 from sensor_msgs.msg import Image, Imu, LaserScan
 
 from autorace_lane.check_robocar_sensors import (
-    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SensorCheck, camera, command_path, imu, scan,
+    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SCAN_MAX_AGE_NS, SensorCheck, camera, command_path, imu, scan,
 )
+from gap_scan import scan_with_gap
 
 
 MS = 1_000_000
@@ -56,20 +57,40 @@ def test_incomplete_image_data_is_invalid():
 def test_lidar_distinguishes_no_hits_from_invalid_readings():
     msg = LaserScan(
         angle_increment=.1, range_min=.1, range_max=10., ranges=[float("inf")] * 63)
-    assert scan(msg)[0]
+    assert scan(msg, 0.)[0]
     msg.ranges = [float("nan")] * 4
-    assert not scan(msg)[0]
+    assert not scan(msg, 0.)[0]
 
 
-@pytest.mark.parametrize("no_return, passes", [(math.inf, True), (math.nan, False)])
-def test_lidar_check_refuses_what_the_controller_refuses(no_return, passes):
-    # 12 deg without a return: inf from Gazebo and RPLIDAR, NaN from the STL-19P driver.
-    rays = 360
-    msg = LaserScan(angle_increment=2 * math.pi / rays, range_min=.02, range_max=12.,
-                    ranges=[no_return if i < 12 else 1.5 for i in range(rays)])
-    valid, details = scan(msg)
+@pytest.mark.parametrize("towards, width, no_return, passes", [
+    (0, 12, math.inf, True), (0, 12, math.nan, False),  # Gazebo and RPLIDAR; the STL-19P driver
+    (180, 12, math.nan, False),  # the robot has to back out of the parking cell
+    (-115, 23, math.nan, True),  # measured on the robot
+])
+def test_lidar_check_refuses_what_the_controller_refuses(towards, width, no_return, passes):
+    msg = scan_with_gap(towards, width, no_return=no_return)
+    valid, details = scan(msg, math.pi)
     assert valid is passes
-    assert details["widest_blind_arc_deg"] == (0. if passes else 12.)
+    assert details["widest_blind_arc_deg"] == pytest.approx(
+        0 if math.isinf(no_return) else width, abs=.6)
+
+
+def test_gaps_are_not_judged_until_the_place_of_the_lidar_is_known():
+    valid, details = scan(scan_with_gap(0, 12), None)
+    assert valid
+    assert "blind_ahead_deg" not in details
+
+
+def test_report_gives_the_widest_gaps_of_the_whole_check():
+    check = SensorCheck(SCAN_MAX_AGE_NS)
+    for number, width in enumerate((3, 12, 0), start=10):
+        msg = scan_with_gap(0, width)
+        msg.header.frame_id, msg.header.stamp.sec = "laser_frame", number
+        check.receive(msg, lambda msg: scan(msg, math.pi), number * 1000 * MS + MS)
+    summary = check.summary(12_000 * MS + 2 * MS)
+    assert summary["invalid"] == 1
+    assert summary["blind_ahead_deg"] == pytest.approx(12, abs=.6)
+    assert summary["blind_behind_deg"] == 0
 
 
 def test_autopilot_ned_imu_does_not_pass_as_a_heading():

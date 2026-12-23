@@ -82,6 +82,8 @@ class GateFinishNode(Node):
             points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw)
             self.mission.observe_arm(points, self.sensors.scan.stamp)
         linear, angular, status = self.mission.command(local, now)
+        if not self.sensors.shows_the_way(linear, angular):
+            return 0., 0., "blind_behind"
         if linear or angular:
             points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)
             if obstacle_in_sweep(points, linear, angular):

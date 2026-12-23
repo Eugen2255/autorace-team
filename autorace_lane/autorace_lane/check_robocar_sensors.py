@@ -14,12 +14,12 @@ from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Image, Imu, LaserScan
-from tf2_ros import Buffer, TransformListener
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from .roadworks import laser_points
-from .scan_guard import widest_blind_arc
+from .scan_guard import MAX_BLIND_ARC_RAD, blind_ahead_and_behind, widest_blind_arc
 from .section_sensors import (
-    CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, imu_heading, stamp_ns,
+    CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, imu_heading, stamp_ns, yaw_of,
 )
 from .watchdog import usable_orientation
 
@@ -30,6 +30,8 @@ COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
 # subscriber, such as a recorder or "ros2 topic echo", only listens.
 DRIVERS = ("robocar_runtime", "cmd_vel_adapter")
 RUNTIME_SCAN_FRAME = "laser_frame"  # robocar_runtime refuses to drive on any other
+# The gaps of a scan come and go: the report gives the widest ones of the whole check.
+ARCS = ("widest_blind_arc_deg", "blind_ahead_deg", "blind_behind_deg")
 
 
 def camera(msg):
@@ -39,16 +41,32 @@ def camera(msg):
     return valid, details
 
 
-def scan(msg):
-    """Accept only a scan that the lap controller would drive on."""
+def lidar_yaw(tf, frame):
+    """Return the turn of the lidar on the robot, or None while the transform has not come."""
+    try:
+        return yaw_of(tf.lookup_transform("base_link", frame, Time()).transform.rotation)
+    except TransformException:
+        return None
+
+
+def scan(msg, yaw):
+    """Accept only a scan that the lap controller would drive on, forward and backward.
+
+    Without the turn of the lidar it is not known where a gap lies, so the gaps are not judged.
+    """
     bounds = [value if math.isfinite(value) else None for value in (msg.range_min, msg.range_max)]
     ranges = np.asarray(msg.ranges)
     usable = np.isposinf(ranges) | ((ranges >= msg.range_min) & (ranges <= msg.range_max))
-    arc = widest_blind_arc(msg.angle_min + msg.angle_increment * np.flatnonzero(usable),
-                           msg.angle_increment)
-    details = {"rays": len(ranges), "range_bounds_m": bounds, "blind_rays": int((~usable).sum()),
-               "widest_blind_arc_deg": round(math.degrees(arc), 1) if math.isfinite(arc) else None}
-    return len(ranges) > 3 and laser_points(msg, 0., 0., 0.) is not None, details
+    details = {"rays": len(ranges), "range_bounds_m": bounds, "blind_rays": int((~usable).sum())}
+    valid = len(ranges) > 3 and laser_points(msg, 0., 0., 0.) is not None
+    if math.isfinite(msg.angle_min) and math.isfinite(msg.angle_increment):
+        arcs = [widest_blind_arc(msg.angle_min + msg.angle_increment * np.flatnonzero(usable),
+                                 msg.angle_increment)]
+        if yaw is not None:
+            arcs += blind_ahead_and_behind(msg, yaw)
+            valid = valid and max(arcs[1:]) <= MAX_BLIND_ARC_RAD
+        details.update((name, round(math.degrees(arc), 1)) for name, arc in zip(ARCS, arcs))
+    return valid, details
 
 
 def odometry(msg):
@@ -69,7 +87,7 @@ class SensorCheck:
         self.count = self.bad = self.reordered = 0
         self.stale = self.future = 0
         self.first = self.last = None
-        self.details = {}
+        self.details, self.widest = {}, {}
 
     def receive(self, msg, inspect, now_ns):
         stamp = stamp_ns(msg.header.stamp)
@@ -77,6 +95,8 @@ class SensorCheck:
             return
         valid, detail = inspect(msg)
         self.details = {"frame": msg.header.frame_id, **detail}
+        for name in detail.keys() & set(ARCS):
+            self.widest[name] = max(detail[name], self.widest.get(name, 0.))
         if self.last is not None and stamp < self.last:
             self.reordered += 1
         if stamp <= 0 or not valid or not msg.header.frame_id:
@@ -99,7 +119,8 @@ class SensorCheck:
                 and not (self.bad or self.reordered or self.stale or self.future),
                 "messages": self.count, "rate_hz": round(rate, 2), "invalid": self.bad,
                 "out_of_order": self.reordered, "stale": self.stale, "future": self.future,
-                "latest_age_ms": None if age is None else round(age / 1e6, 2), **self.details}
+                "latest_age_ms": None if age is None else round(age / 1e6, 2),
+                **self.details, **self.widest}
 
 
 def command_path(publishers, subscriptions):
@@ -143,7 +164,8 @@ def main():
     try:
         specs = [
             (args.image_topic, Image, camera, CAMERA_MAX_AGE_NS),
-            ("/scan", LaserScan, scan, SCAN_MAX_AGE_NS),
+            ("/scan", LaserScan, lambda msg: scan(msg, lidar_yaw(tf, msg.header.frame_id)),
+             SCAN_MAX_AGE_NS),
             ("/odom", Odometry, odometry, ODOMETRY_MAX_AGE_NS),
         ]
         if not args.odom_heading:

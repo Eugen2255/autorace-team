@@ -12,6 +12,7 @@ from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .roadworks import laser_points, to_local
+from .scan_guard import MAX_BLIND_ARC_RAD, blind_ahead_and_behind
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
@@ -63,6 +64,7 @@ class LaserObservation:
     stamp: int
     received: int
     points: np.ndarray | None
+    sees_behind: bool = True
 
 
 # Wheel odometry that moves farther between two samples than the robot can drive
@@ -163,7 +165,7 @@ class SectionSensors:
         self.odometry = deque(maxlen=32)
         # Pictures and scans that may be newer than the odometry: on the robot it comes late.
         self.pictures = deque(maxlen=24)  # more than CAMERA_MAX_AGE_NS at 30 frames a second
-        self.late_scans = deque(maxlen=8)  # stamps and points in base_link
+        self.late_scans = deque(maxlen=8)  # stamps and what base_points() returns
         self.fresh_odometry_ns = None  # when /odom had a fresh stamp for the last time
         self.track = HeadingOdometry() if self.use_imu_heading else AnchoredOdometry()
 
@@ -289,28 +291,46 @@ class SectionSensors:
         if base is None:  # it shows nothing: the robot must not go by the scan before it
             self.late_scans.clear()
             self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, None)
-        elif self.late_scans or not self.place_scan(stamp, base):
+        elif self.late_scans or not self.place_scan(stamp, *base):
             # /odom is late. The previous scan serves until its own age limit: a stop here
             # would end the runtime's control session.
-            self.late_scans.append((stamp, base))
+            self.late_scans.append((stamp, *base))
 
     def base_points(self, msg):
-        """The points of a scan in base_link, or None if it cannot clear the way."""
+        """The points of a scan in base_link and whether it shows what is behind the robot.
+
+        Return None if it cannot clear the way ahead: whatever the robot does, it decides by
+        what the lidar sees there.
+        """
         try:
             mount = self.tf.lookup_transform("base_link", msg.header.frame_id, Time()).transform
         except TransformException:
             return None
         self.lidar_at = mount.translation.x, mount.translation.y
-        return laser_points(msg, *self.lidar_at, yaw_of(mount.rotation))
+        yaw = yaw_of(mount.rotation)
+        points = laser_points(msg, *self.lidar_at, yaw)
+        if points is None:
+            return None
+        ahead, behind = blind_ahead_and_behind(msg, yaw)
+        return None if ahead > MAX_BLIND_ARC_RAD else (points, behind <= MAX_BLIND_ARC_RAD)
 
-    def place_scan(self, stamp, base):
+    def place_scan(self, stamp, base, sees_behind):
         """Place the scan by the odometry; return False if its pose is not known yet."""
         pose = self.nearest_pose(stamp)
         if pose is None:
             return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
         points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
-        self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, points)
+        self.scan = LaserObservation(
+            stamp, self.steady.now().nanoseconds, points, sees_behind)
         return True
+
+    def shows_the_way(self, linear, angular):
+        """Whether the scan shows where this command moves the robot.
+
+        A scan that does not show the way ahead is never ready. The view behind counts only when
+        the robot backs up, or turns on the spot and its tail swings.
+        """
+        return linear > 0 or not (linear or angular) or self.scan.sees_behind
 
     def readiness(self, now, wall, camera=True):
         """Why the robot must not drive now, or None; the camera counts only where it is used."""

@@ -6,9 +6,10 @@ import pytest
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.time import Time
-from sensor_msgs.msg import Image, Imu, LaserScan
+from sensor_msgs.msg import Image, Imu
 
 from autorace_lane.section_sensors import SectionSensors, imu_heading
+from gap_scan import scan_with_gap
 
 
 MS = 1_000_000
@@ -116,11 +117,8 @@ def sensors_with_a_good_scan():
     return sensors
 
 
-def laser_scan(stamp, blind_deg=0):
-    scan = LaserScan(angle_min=-math.pi, angle_max=math.pi - math.tau / 360,
-                     angle_increment=math.tau / 360, range_min=.03, range_max=12.)
-    scan.ranges = [math.nan] * blind_deg + [2.] * (360 - blind_deg)
-    return stamped(scan, stamp)
+def laser_scan(stamp, blind_deg=0, towards_deg=0):
+    return stamped(scan_with_gap(towards_deg, blind_deg, laser_yaw=0., rays=360), stamp)
 
 
 @pytest.mark.parametrize("speed, turn", [(.3, 0.), (-.1, 0.), (.3, .8), (0., 0.)])
@@ -238,6 +236,21 @@ def test_blind_scan_stops_the_robot_before_its_pose_is_known():
     sensors = sensors_with_a_good_scan()
     sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=40))
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+
+
+@pytest.mark.parametrize("towards, sees_behind", [(-115, True), (90, True), (180, False)])
+def test_gap_that_is_not_ahead_does_not_stop_the_robot(towards, sees_behind):
+    sensors = sensors_with_a_good_scan()
+    assert sensors.shows_the_way(-.06, 0.)
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=23, towards_deg=towards))
+    sensors.on_odom(odometry(NOW - 20 * MS, 0., 0., 0.))  # until now the scan had no pose
+    assert sensors.scan.stamp == NOW - 20 * MS
+    assert sensors.readiness(NOW, NOW) is None
+    assert sensors.shows_the_way(.10, .30)
+    assert sensors.shows_the_way(0., 0.)
+    # The tail leads when the robot backs up, and it swings when the robot turns on the spot.
+    assert sensors.shows_the_way(-.06, 0.) is sees_behind
+    assert sensors.shows_the_way(0., .30) is sees_behind
 
 
 def test_late_scan_does_not_replace_a_newer_one():

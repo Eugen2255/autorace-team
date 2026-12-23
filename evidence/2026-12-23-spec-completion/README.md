@@ -99,6 +99,7 @@ python3 ../2026-12-03-full-lap/score_lap.py <папка meshes мира 2026> /t
 ```
 
 - [make_world.py](make_world.py) переносит светофор вправо и прячет станции: `zone`, `lane`, `marker`, `flag`.
+- [gap_in_scan.py](gap_in_scan.py) делает пробел в скане, как у лидара на роботе. Его включает `gap:=23` в параметрах запуска. [Что получилось](../2026-12-22-robocar-bringup/README.md#что-исправлено-в-контроллере)
 - [gz_pixhawk.py](gz_pixhawk.py) заменяет Pixhawk: режимы, `/ap/status` с настоящими задержками, кнопка Safety (`/pixhawk/safety`).
 - [second_attempt.py](second_attempt.py) проверяет вторую попытку. Перед ним запустите `ros2 launch ./spec_lap.launch.py`.
 - Короткие остановки повторяет [short_stops.py](../2026-12-23-code-review/short_stops.py).

@@ -6,6 +6,7 @@
 With runtime:=true the commands go autorace_lap -> cmd_session -> robocar_runtime -> a stand-in
 for the Pixhawk -> Gazebo, as on the robot. robocar_runtime and ardupilot_msgs must be sourced.
 The heading always comes from the odometry, which can be spoiled: scale:=0.02 turn:=0.005 drift:=4.
+gap:=23 blinds the lidar over so many degrees, by default as on the robot, at gap_at:=-115.
 """
 
 from pathlib import Path
@@ -30,12 +31,15 @@ def generate_launch_description():
     runtime = LaunchConfiguration("runtime")
     errors = ("scale", "turn", "drift")
     command = PythonExpression(["'/cmd_vel_request' if '", runtime, "' == 'true' else '/cmd_vel'"])
+    has_gap = PythonExpression(["float('", LaunchConfiguration("gap"), "') > 0"])
+    scan = PythonExpression(["'/scan_with_gap' if ", has_gap, " else '/scan'"])
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value="autorace_2026.sdf"),
         DeclareLaunchArgument("runtime", default_value="true", choices=["true", "false"]),
         DeclareLaunchArgument("correct_by_blocks", default_value="true"),
         DeclareLaunchArgument("log", default_value="/tmp/spec-lap"),
-        *(DeclareLaunchArgument(name, default_value="0") for name in errors),
+        *(DeclareLaunchArgument(name, default_value="0") for name in (*errors, "gap")),
+        DeclareLaunchArgument("gap_at", default_value="-115"),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
                 FindPackageShare("robot_bringup"), "launch", "autorace_2026.launch.py"])),
@@ -52,7 +56,11 @@ def generate_launch_description():
             "python3", str(HERE.parent / "2026-12-23-place-correction" / "spoil_odometry.py"),
             *([f"--{name}=", LaunchConfiguration(name)] for name in errors),
         ]),
+        ExecuteProcess(output="screen", condition=IfCondition(has_gap), cmd=[
+            "python3", str(HERE / "gap_in_scan.py"), ["--gap=", LaunchConfiguration("gap")],
+            ["--towards=", LaunchConfiguration("gap_at")]]),
         GroupAction([
+            SetRemap(src="/scan", dst=scan),
             SetRemap(src="/cmd_vel", dst=command),
             SetRemap(src="/odom", dst="/odom_spoiled"),
             Node(package="autorace_lane", executable="autorace_lap", output="screen", parameters=[{

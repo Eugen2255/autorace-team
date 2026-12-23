@@ -90,6 +90,8 @@ class ParkingNode(Node):
         if self.mission.free_cell != self.reported_cell:
             self.reported_cell = self.mission.free_cell
             self.cell_pub.publish(String(data=("left", "right")[self.reported_cell]))
+        if not self.sensors.shows_the_way(linear, angular):
+            return 0., 0., "blind_behind"
         points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)
         if (linear or angular) and obstacle_in_sweep(points, linear, angular):
             return 0., 0., "obstacle_in_sweep"

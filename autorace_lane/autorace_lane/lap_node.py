@@ -630,7 +630,10 @@ class LapController(Node):
                 reason = "invalid_observation"
                 self.start.speed = 0.
             here = self.sensors.pose_now(now)
-            if (linear or angular) and self.blocked(here, linear, angular):
+            if not self.sensors.shows_the_way(linear, angular):
+                linear = angular = 0.
+                reason = "blind_behind"
+            elif (linear or angular) and self.blocked(here, linear, angular):
                 if self.retreat_from is not None and not in_the_way(
                         self.points_around(here), linear, 0.):
                     angular = 0.  # beside the corner of a block only the turn is in the way
