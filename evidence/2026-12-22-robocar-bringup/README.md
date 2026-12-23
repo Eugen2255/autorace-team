@@ -1,6 +1,6 @@
 # AutoRace 2026 · Первый запуск реального Robocar
 
-**Проверки 22–23 декабря 2026 года.** На Orange Pi проверены вход по SSH через локальную сеть и NetBird, публикация кадров камеры, сканов STL‑19P и статуса Pixhawk. Командный контроллер на физическом роботе ещё предстоит проверить. [Руководство Robocar](https://ros.lms.ci.nsu.ru/robocar/index.html) · [ПР14 и допуск](https://ros.lms.ci.nsu.ru/practices/pr14)
+**Проверки 22–23 декабря 2026 года.** На Orange Pi проверены вход по SSH через локальную сеть и NetBird, публикация кадров камеры, сканов STL‑19P, статуса Pixhawk и одометрии. Командный контроллер на физическом роботе ещё предстоит проверить. [Руководство Robocar](https://ros.lms.ci.nsu.ru/robocar/index.html) · [ПР14 и допуск](https://ros.lms.ci.nsu.ru/practices/pr14)
 
 ## Конфигурация и результаты
 
@@ -108,6 +108,15 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
   --once --qos-reliability best_effort
 ```
 
+## Одометрия и TF · 23 декабря
+
+На Orange Pi запущен `robocar_runtime` из `~/robocar_runtime_ws` на Humble в домене 23. Запуск `bringup.launch.py` с `ap_estimator_verified:=true` поднял `robot_state_publisher` и runtime. Runtime сообщил, что управление выключено и стартовые команды отсутствуют.
+
+- Сообщение `/odom` получено с `frame_id: odom` и `child_frame_id: base_footprint`. На неподвижном роботе `linear.x` был около −0,0014 м/с. В шести выведенных окнах частота составляла 9,75–9,83 Гц, интервалы между сообщениями — 82–125 мс.
+- `tf2_echo odom base_footprint` сначала ждал кадр, затем напечатал четыре преобразования с последовательными метками времени. Наличие динамического TF подтверждено.
+- `robot_state_publisher` загрузил сегмент `laser_frame`. Вывод запросов `base_link → laser_frame` и `odom → laser_frame` пока не сохранён.
+- Сообщение `sequence size exceeds remaining buffer` повторилось при запуске нод и в ROS 2 CLI. Одометрия и динамический TF при этом поступали.
+
 ## Ревью кода и порядок исправлений
 
 Проверяли [коммит 043b885](https://github.com/Eugen2255/autorace-team/tree/043b885). Пакет собрался в контейнере ROS 2 Lyrical, все 146 штатных тестов прошли. Сценарии с командами и датчиками воспроизвели отдельно на тестовых кадрах, синтетических сообщениях и имитации сервисов. Поведение привода на этих сценариях ещё предстоит проверить на стенде. Совместимость с Humble оценили по исходникам ROS 2.
@@ -145,7 +154,8 @@ timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
 - [x] Увидеть одновременно `/camera/image_raw`, `/scan` и `/ap/status` в домене 23 и сохранить результаты замеров.
 - [ ] Повторить замер пауз между кадрами и локализовать сообщение `sequence size exceeds remaining buffer`. Сравнить вывод ROS 2 CLI в том же домене при запущенном и остановленном Agent на разоружённом роботе.
 - [ ] Проверить изоляцию командного ROS-домена, калибровку камеры и направление `laser_frame` на физическом роботе.
-- [ ] Поднять штатный `robocar_runtime` по инструкции курса и выполнить пассивную проверку `check_robocar_sensors --seconds 5 --domain 23 --odom-heading`. Проверить `/odom` и TF из `laser_frame` в `base_link`. Контроллер берёт курс из одометрии: ориентация из `/ap/imu/experimental/data` для этого не годится, в [Rover 4.7.2](https://github.com/ArduPilot/ardupilot/blob/Rover-4.7.2/libraries/AP_DDS/AP_DDS_Client.cpp) она записана в осях NED и в другом порядке полей. Поверните робота на 90° и сравните с курсом в `/odom`: в симуляторе ошибка 16° к концу зигзага не дала контроллеру перейти к стройке.
+- [x] Запустить штатный `robocar_runtime`, получить `/odom` и проверить динамический TF `odom → base_footprint` на неподвижном роботе.
+- [ ] Проверить `base_link → laser_frame` и `odom → laser_frame`, затем выполнить пассивную проверку командой `ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 23 --odom-heading`. Контроллер берёт курс из одометрии: ориентация из `/ap/imu/experimental/data` для этого не годится, в [Rover 4.7.2](https://github.com/ArduPilot/ardupilot/blob/Rover-4.7.2/libraries/AP_DDS/AP_DDS_Client.cpp) она записана в осях NED и в другом порядке полей. Поверните робота на 90° и сравните с курсом в `/odom`: в симуляторе ошибка 16° к концу зигзага не дала контроллеру перейти к стройке.
 - [ ] Записать `/scan` на полигоне и посмотреть `widest_blind_arc_deg` в `check_robocar_sensors`. Драйвер STL‑19P пишет `NaN` там, где луч не вернулся. При слепой зоне шире 10° контроллер не поедет.
 - [ ] Поднять пределы `robocar_runtime`: из архива курса он пропускает только 0,10 м/с и 0,30 рад/с, и круг по расчётной модели занимает около 258 с при лимите 240 с. [Что изменить](../2026-12-23-humble-check/README.md#как-поднять-пределы-на-роботе)
 - [ ] Прочитать `CRUISE_SPEED`, `CRUISE_THROTTLE` и `MOT_THR_MAX` на Pixhawk. С пробными значениями курса 0,1 / 35 / 40 потолок скорости около 0,11 м/с, а на старте контроллер просит 0,28 м/с. В симуляторе с таким потолком круг занимает 231 с из 240 с, а бонус за разгон теряется. [Замеры](../2026-12-23-lap-speed/README.md)
