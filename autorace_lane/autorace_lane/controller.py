@@ -122,7 +122,8 @@ class LaneController(Node):
             self.sample, ros_now, self.steady_clock.now().nanoseconds,
             self.max_frame_age_ns, self.max_frame_silence_ns,
         )
-        if self.get_parameter("enabled").value and reason is None:
+        ended = self.switch.take_end()
+        if self.get_parameter("enabled").value and not ended and reason is None:
             velocity.linear.x, velocity.angular.z = self.pid.velocities(
                 self.center_x, self.sample.stamp_ns
             )

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from autorace_lane.roadworks import (
-    RoadworksConfig, first_block_side, laser_points, obstacle_in_sweep, path_at,
+    RoadworksConfig, first_block_side, in_the_way, laser_points, obstacle_in_sweep, path_at,
+    steering,
 )
 
 
@@ -64,3 +65,20 @@ def test_sweep_stops_for_front_or_unexpected_rear_contact():
     assert not obstacle_in_sweep(np.array([[.135, .18]]), .075, 0.)
     # A turning rear corner can reach an object outside the original rectangle.
     assert obstacle_in_sweep(np.array([[-.11, -.17]]), .075, .75)
+
+
+def test_noise_at_the_edge_of_the_robot_is_not_in_the_way():
+    edge, inside = [0., .115], [.05, .09]
+    assert not in_the_way(np.array([edge, edge]), .075, 0.)
+    assert in_the_way(np.array([edge] * 3), .075, 0.)
+    assert in_the_way(np.array([inside]), .075, 0.)
+
+
+@pytest.mark.parametrize("speed", [.075, -.06])
+def test_steering_brings_the_robot_to_the_path_in_both_directions(speed):
+    x, y, yaw = .60, path_at(.60, 1, CONFIG)[0] + .08, path_at(.60, 1, CONFIG)[1]
+    for _ in range(round(.45 / abs(speed) / .02)):
+        yaw += steering(x, y, yaw, 1, CONFIG, speed) * .02
+        x, y = x + speed * .02 * math.cos(yaw), y + speed * .02 * math.sin(yaw)
+    assert abs(x - .60) > .3
+    assert abs(y - path_at(x, 1, CONFIG)[0]) < .04

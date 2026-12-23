@@ -8,9 +8,10 @@ from autorace_lane.enable_switch import EnableSwitch
 
 
 class Controller:
-    def __init__(self, enabled):
+    def __init__(self, enabled, waits=False):
         self.enabled = enabled
         self.add_on_set_parameters_callback = self.create_subscription = Mock()
+        self.declare_parameter = Mock(return_value=SimpleNamespace(value=waits))
         self.get_logger = Mock()
         self.switch = EnableSwitch(self)
 
@@ -19,7 +20,11 @@ class Controller:
         return SimpleNamespace(value=self.enabled)
 
     def set_parameters(self, parameters):
-        result = self.switch.check(parameters)
+        switch = getattr(self, "switch", None)
+        if switch is None:  # still being created, the callback is there already
+            self.enabled = parameters[0].value
+            return None
+        result = switch.check(parameters)
         if result.successful:
             self.enabled = parameters[0].value
         return [result]
@@ -44,6 +49,24 @@ def test_robot_is_not_enabled_while_safety_is_on():
     result = controller.enable()
     assert not result.successful and "Safety" in result.reason
     assert not controller.enabled
+
+
+def test_robot_is_not_enabled_before_the_autopilot_has_reported():
+    controller = Controller(enabled=True, waits=True)
+    assert not controller.enabled
+    result = controller.enable()
+    assert not result.successful and "not reported" in result.reason
+    controller.switch.on_motors(Bool(data=True))
+    assert controller.enable().successful
+
+
+def test_end_of_the_run_is_noticed_even_if_it_is_enabled_again():
+    controller = Controller(enabled=True)
+    assert not controller.switch.take_end()
+    controller.set_parameters([Parameter("enabled", value=False)])
+    controller.enable()
+    assert controller.switch.take_end()
+    assert not controller.switch.take_end()
 
 
 def test_without_an_autopilot_the_parameter_works_as_usual():

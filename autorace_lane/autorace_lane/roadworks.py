@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .scan_guard import MAX_BLIND_ARC_RAD, longest_blind_arc
+from .scan_guard import MAX_BLIND_ARC_RAD, widest_blind_arc
 
 
 @dataclass(frozen=True)
@@ -70,10 +70,13 @@ def path_at(progress, obstacle_side, config):
     return lateral, math.atan(slope), second / (1 + slope*slope)**1.5
 
 
-def steering(progress, lateral, yaw, obstacle_side, config):
+def steering(progress, lateral, yaw, obstacle_side, config, speed=None):
+    """Turn rate that keeps the robot on the path, forwards or backwards (a negative speed)."""
+    speed = config.speed_mps if speed is None else speed
     target, heading, curvature = path_at(progress, obstacle_side, config)
     heading_error = math.remainder(heading - yaw, math.tau)
-    angular = config.speed_mps * curvature + 2.4 * heading_error + 5.0 * (target - lateral)
+    angular = (speed * curvature + 2.4 * heading_error
+               + math.copysign(5.0, speed) * (target - lateral))
     return float(np.clip(angular, -config.max_angular_rps, config.max_angular_rps))
 
 
@@ -97,11 +100,12 @@ def laser_points(scan, x, y, yaw):
     ranges = np.asarray(scan.ranges)
     hits = (ranges >= scan.range_min) & (ranges <= scan.range_max)
     usable = hits | np.isposinf(ranges)
+    angles = scan.angle_min + scan.angle_increment * np.arange(len(ranges)) + yaw
     if (not len(ranges) or np.isneginf(ranges).any() or usable.mean() < .75
-            or longest_blind_arc(~usable, scan.angle_increment) > MAX_BLIND_ARC_RAD):
+            or widest_blind_arc(angles[usable], scan.angle_increment) > MAX_BLIND_ARC_RAD):
         return None
-    angles = scan.angle_min + scan.angle_increment * np.flatnonzero(hits) + yaw
-    return np.column_stack((x + ranges[hits] * np.cos(angles), y + ranges[hits] * np.sin(angles)))
+    return np.column_stack((x + ranges[hits] * np.cos(angles[hits]),
+                            y + ranges[hits] * np.sin(angles[hits])))
 
 
 def first_block_side(points, config):
@@ -124,13 +128,15 @@ def likely_block_side(points, config):
     """The better of the two layouts by all three blocks, or None if neither stands out.
 
     For a robot that cannot read the first block alone: the blocks alternate, so each of
-    them votes, and they may stand up to 17 cm away from their places.
+    them votes, and they may stand up to 17 cm away from their places. The lidar sees the
+    near face of a block, 4 cm before its centre.
     """
     progress, lateral = points.T
     score = 0
     for number in range(3):
-        centre = config.first_block_m + number * config.block_spacing_m
-        near = (abs(progress - centre) <= .17) & (abs(lateral) >= .05) & (abs(lateral) <= .36)
+        offset = progress - config.first_block_m - number * config.block_spacing_m
+        near = ((offset >= -.22) & (offset <= .17)
+                & (abs(lateral) >= .05) & (abs(lateral) <= .36))
         balance = np.count_nonzero(near & (lateral > 0)) - np.count_nonzero(near & (lateral < 0))
         score += balance * (-1)**number
     return None if abs(score) < 4 else int(np.sign(score))
@@ -140,9 +146,19 @@ def likely_block_side(points, config):
 # is longer than the nose. The tight outline leaves only millimetres to a 279 x 221 mm robot.
 PADDED_OUTLINE_M = (-.235, .095, .130)
 TIGHT_OUTLINE_M = (-.222, .082, .117)
+# The noise of one point is as large as the clearance of the tight outline, so it takes three
+# to be sure. A single point stands in the way only a centimetre inside the robot's own body.
+TIGHT_HITS = 3
+CORE_OUTLINE_M = (-.203, .056, .100)
 
 
-def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M):
+def in_the_way(points, linear, angular):
+    """Whether the robot cannot pass even with the bare minimum of clearance."""
+    return (obstacle_in_sweep(points, linear, angular, TIGHT_OUTLINE_M, TIGHT_HITS)
+            or obstacle_in_sweep(points, linear, angular, CORE_OUTLINE_M))
+
+
+def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1):
     """Test the footprint along the next 0.65 s of the requested arc."""
     rear, front, half_width = outline
     for dt in (0.0, .16, .32, .48, .65):
@@ -153,6 +169,6 @@ def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M):
             radius = linear / angular
             x, y = radius * math.sin(yaw), radius * (1 - math.cos(yaw))
         p, q = to_local(points, x, y, yaw).T
-        if np.any((p >= rear) & (p <= front) & (abs(q) <= half_width)):
+        if np.count_nonzero((p >= rear) & (p <= front) & (abs(q) <= half_width)) >= hits:
             return True
     return False

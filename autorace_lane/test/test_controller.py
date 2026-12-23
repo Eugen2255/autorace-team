@@ -1,8 +1,12 @@
 import math
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from rclpy.time import Time
 
-from autorace_lane.controller import LanePID, PIDConfig
+from autorace_lane.controller import LaneController, LanePID, PIDConfig
+from autorace_lane.watchdog import LaneSample
 
 
 @pytest.mark.parametrize(
@@ -71,3 +75,20 @@ def test_lane_loss_discards_state():
     controller.velocities(0.4, 1_100_000_000)
     assert controller.velocities(None, 1_200_000_000) == (0.0, 0.0)
     assert controller.velocities(0.3, 1_300_000_000)[1] == pytest.approx(0.4)
+
+
+def test_run_ended_and_enabled_again_at_once_stops_the_robot():
+    node, now = LaneController.__new__(LaneController), 10**9
+    node.pid, node.center_x, node.last_ros_now = LanePID(PIDConfig()), .5, now
+    node.sample = LaneSample(now, now, True)
+    node.max_frame_age_ns = node.max_frame_silence_ns = 10**9
+    node.steady_clock = SimpleNamespace(now=lambda: Time(nanoseconds=now))
+    node.get_clock = lambda: node.steady_clock
+    node.get_parameter = lambda name: SimpleNamespace(value=True)
+    node.switch, node.velocity_pub = Mock(), Mock()
+    speeds = []
+    for ended in (False, True, False):
+        node.switch.take_end.return_value = ended
+        node.publish_command()
+        speeds.append(node.velocity_pub.publish.call_args.args[0].linear.x)
+    assert speeds == pytest.approx([.10, 0., .10])

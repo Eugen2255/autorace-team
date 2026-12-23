@@ -17,7 +17,7 @@ from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformListener
 
 from .roadworks import laser_points
-from .scan_guard import longest_blind_arc
+from .scan_guard import widest_blind_arc
 from .section_sensors import (
     CAMERA_MAX_AGE_NS, ODOMETRY_MAX_AGE_NS, SCAN_MAX_AGE_NS, imu_heading, stamp_ns,
 )
@@ -43,9 +43,10 @@ def scan(msg):
     """Accept only a scan that the lap controller would drive on."""
     bounds = [value if math.isfinite(value) else None for value in (msg.range_min, msg.range_max)]
     ranges = np.asarray(msg.ranges)
-    blind = ~(np.isposinf(ranges) | ((ranges >= msg.range_min) & (ranges <= msg.range_max)))
-    arc = longest_blind_arc(blind, msg.angle_increment)
-    details = {"rays": len(ranges), "range_bounds_m": bounds, "blind_rays": int(blind.sum()),
+    usable = np.isposinf(ranges) | ((ranges >= msg.range_min) & (ranges <= msg.range_max))
+    arc = widest_blind_arc(msg.angle_min + msg.angle_increment * np.flatnonzero(usable),
+                           msg.angle_increment)
+    details = {"rays": len(ranges), "range_bounds_m": bounds, "blind_rays": int((~usable).sum()),
                "widest_blind_arc_deg": round(math.degrees(arc), 1) if math.isfinite(arc) else None}
     return len(ranges) > 3 and laser_points(msg, 0., 0., 0.) is not None, details
 

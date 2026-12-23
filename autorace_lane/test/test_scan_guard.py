@@ -88,6 +88,14 @@ def test_isolated_invalid_rays_still_measure_the_front():
     assert forward_range(scan, 0.0, math.radians(25)) == pytest.approx(0.30)
 
 
+def test_sector_that_the_scan_does_not_cover_is_not_clear():
+    step = math.radians(1.)
+    scan = LaserScan(angle_min=15 * step, angle_increment=step, range_min=0.05, range_max=12.0,
+                     ranges=[math.inf] * 331)
+    assert forward_range(scan, 0.0, math.radians(25)) is None
+    assert forward_range(scan, math.pi, math.radians(25)) == math.inf
+
+
 def test_blind_run_across_the_scan_seam_is_measured_whole():
     # The reversed mount puts the robot's front at both ends of the ray array.
     scan, front = front_scan(0.30, laser_yaw=math.pi)

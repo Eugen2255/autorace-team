@@ -55,7 +55,7 @@ class Gate:
         for step in range(1, round(seconds * 10) + 1):
             self.now += 100_000_000
             self.mission.observe(None, position, self.pose[0], self.now)
-            self.mission.observe_arm(points, self.pose[0], self.now)
+            self.mission.observe_arm(points, self.now)
             self.mission.command(self.pose, self.now)
             if self.mission.stage != "waiting_gate":
                 return step / 10
@@ -87,6 +87,25 @@ def test_something_else_in_the_scan_does_not_hold_the_robot_for_good():
     gate = Gate()
     assert gate.see("open", FLAG, 30.) == pytest.approx(20., abs=.2)
     assert gate.see("open", FLAG, .5) == .1  # and it does not turn the robot back
+
+
+def test_flag_that_the_camera_has_seen_go_is_not_awaited_for_good():
+    gate = Gate()
+    gate.see("closed", FLAG, 4.)
+    assert gate.see(None, FLAG, 30.) == pytest.approx(16., abs=.2)
+
+
+def test_time_alone_never_sends_the_robot_under_the_arm():
+    # The only sensor that has seen the lowered arm still sees it...
+    assert Gate().see(None, FLAG, 90.) is None
+    gate = Gate()
+    gate.mission.observe = lambda *_: None
+    assert gate.see("closed", FLAG, 90.) is None
+    # ...or is lost.
+    gate = Gate()
+    gate.see("closed", POST, 4.)
+    gate.mission.observe = lambda *_: None
+    assert gate.see("closed", POST, 90.) is None
 
 
 def test_dead_camera_leaves_the_decision_to_the_lidar():
@@ -125,17 +144,27 @@ def test_unrecognised_gate_does_not_hold_the_robot_for_good():
 
 
 @pytest.mark.parametrize("position, points", [("closed", POST), ("open", FLAG)])
-def test_arm_lowered_again_stops_the_robot_behind_the_line(position, points):
+@pytest.mark.parametrize("progress, stops", [(.55, True), (.78, True), (.88, False)])
+def test_arm_lowered_again_stops_the_robot_before_it(position, points, progress, stops):
     gate = Gate()
     gate.see("closed", FLAG, 4.)
     gate.see("open")
-    gate.pose = (.55, 0., 0.)
+    mission = gate.mission
+    for x in np.arange(.49, progress, .02):
+        mission.command((x, 0., 0.), gate.now)
     for _ in range(2):
         gate.now += 100_000_000
-        gate.mission.observe(None, position, .55, gate.now)
-        gate.mission.observe_arm(points, .55, gate.now)
-    assert gate.mission.command(gate.pose, gate.now) == (0., 0., "waiting_gate")
-    assert gate.mission.stage == "waiting_gate"
+        mission.observe(None, position, progress, gate.now)
+        mission.observe_arm(points, gate.now)
+        speed = mission.command((progress, 0., 0.), gate.now)[0]
+    assert (speed == 0., mission.stage == "waiting_gate") == (stops, stops)
+
+
+def test_barrier_does_not_matter_on_the_way_back():
+    mission = GateFinish(GateFinishConfig())
+    mission.stage = "to_finish"
+    mission.index = len(mission.route) - 40
+    assert not mission.watches_the_arm()
 
 
 def test_only_a_long_interruption_begins_the_confirmation_again():
@@ -158,7 +187,7 @@ def test_red_thing_above_the_road_does_not_hide_the_lowered_flag():
 
 def test_route_is_found_again_from_farther_away():
     mission = GateFinish(GateFinishConfig())
-    mission.stage, mission.left_at_m = "to_finish", .49
+    mission.stage = "to_finish"
     beside = (1.2, .25, 0.)
     assert mission.command(beside, 10**9) == (0., 0., "off_route")
     mission.search_wider()

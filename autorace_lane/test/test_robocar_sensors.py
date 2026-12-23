@@ -52,7 +52,8 @@ def test_incomplete_image_data_is_invalid():
 
 
 def test_lidar_distinguishes_no_hits_from_invalid_readings():
-    msg = LaserScan(angle_increment=.1, range_min=.1, range_max=10., ranges=[float("inf")] * 4)
+    msg = LaserScan(
+        angle_increment=.1, range_min=.1, range_max=10., ranges=[float("inf")] * 63)
     assert scan(msg)[0]
     msg.ranges = [float("nan")] * 4
     assert not scan(msg)[0]

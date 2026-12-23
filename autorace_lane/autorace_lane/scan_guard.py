@@ -8,7 +8,7 @@ import numpy as np
 
 # A wider run of rays without a usable range (NaN or outside the sensor limits)
 # could hide an obstacle, so such a scan cannot clear the robot's path.
-MAX_BLIND_ARC_RAD = math.radians(10.0)
+MAX_BLIND_ARC_RAD = math.radians(10.01)  # 10 degrees and the rounding
 
 
 @dataclass(frozen=True)
@@ -18,23 +18,25 @@ class ScanSample:
     nearest_m: float | None
 
 
-def longest_blind_arc(unusable, increment_rad):
-    """Return the widest run of consecutive unusable rays, wrapping around a full scan."""
-    unusable = np.asarray(unusable, dtype=bool)
-    if not unusable.any():
-        return 0.0
-    if unusable.all():
-        return len(unusable) * abs(increment_rad)
-    if (len(unusable) + 1) * abs(increment_rad) >= math.tau:  # the ends of the scan meet
-        unusable = np.roll(unusable, -int(np.argmin(unusable)))  # start on a usable ray
-    edges = np.flatnonzero(np.diff(np.r_[0, unusable.astype(np.int8), 0]))
-    return float((edges[1::2] - edges[::2]).max()) * abs(increment_rad)
+def widest_blind_arc(bearings, increment_rad, half_angle_rad=None):
+    """Return the widest arc without a usable ray, given the bearings of the usable ones.
+
+    The directions that the scan does not cover at all count too. With half_angle_rad only
+    the sector around zero is judged.
+    """
+    if not len(bearings):
+        return math.tau if half_angle_rad is None else 2 * half_angle_rad
+    bearings = np.sort(np.remainder(np.add(bearings, math.pi), math.tau) - math.pi)
+    edges = np.r_[bearings[-1] - math.tau, bearings, bearings[0] + math.tau]
+    if half_angle_rad is not None:
+        edges = np.clip(edges, -half_angle_rad, half_angle_rad)
+    return max(0., float(np.diff(edges).max()) - abs(increment_rad))
 
 
 def forward_range(scan, laser_yaw_rad, half_angle_rad):
     """Measure the shortest range from the laser in the robot's forward sector.
 
-    Return None when no ray in the sector is usable or a blind run is wider than
+    Return None when no ray in the sector is usable or a blind arc is wider than
     MAX_BLIND_ARC_RAD, because the sector cannot then be shown to be clear.
     """
     if not (
@@ -45,23 +47,19 @@ def forward_range(scan, laser_yaw_rad, half_angle_rad):
         return None
 
     nearest = None
-    sector = []  # bearing and whether the ray is unusable
+    usable = []  # bearings
     for index, distance in enumerate(scan.ranges):
         bearing = scan.angle_min + index * scan.angle_increment + laser_yaw_rad
         bearing = math.remainder(bearing, math.tau)
-        if abs(bearing) > half_angle_rad:
-            continue
-        if distance == -math.inf:
+        ahead = abs(bearing) <= half_angle_rad
+        if ahead and distance == -math.inf:
             return 0.0
-        usable = distance == math.inf or scan.range_min <= distance <= scan.range_max
-        sector.append((bearing, not usable))
-        if usable:
-            nearest = distance if nearest is None else min(nearest, distance)
-    if nearest is None:
-        return None
-    # The sector may lie across the seam of the scan: put its rays in order first.
-    unusable = [blind for _, blind in sorted(sector)]
-    if longest_blind_arc(unusable, scan.angle_increment) > MAX_BLIND_ARC_RAD:
+        if distance == math.inf or scan.range_min <= distance <= scan.range_max:
+            usable.append(bearing)
+            if ahead:
+                nearest = distance if nearest is None else min(nearest, distance)
+    if nearest is None or widest_blind_arc(
+            usable, scan.angle_increment, half_angle_rad) > MAX_BLIND_ARC_RAD:
         return None
     return nearest
 

@@ -258,6 +258,36 @@ def test_stop_of_the_runtime_itself_does_not_block_the_session():
     assert not session.on_runtime_stop(350 * MS)  # the zero that we have commanded
 
 
+def test_hold_received_before_the_zero_of_the_runtime_does_not_block_the_session():
+    session = watched()
+    for t in range(200, 2_001, 200):
+        assert session.on_command(.1, 0., t * MS) == "forward"
+    assert session.on_status(HOLD, True, 2_010 * MS)
+    assert session.on_command(.1, 0., 2_020 * MS) == "drop"
+    assert session.on_runtime_stop(2_030 * MS)
+    assert session.on_command(.1, 0., 2_050 * MS) == "enable"
+
+
+@pytest.mark.parametrize("mode, zero_ms", [(HOLD, 4_000), (0, 2_030)])
+def test_other_zeros_do_not_cancel_a_stop_by_the_operator(mode, zero_ms):
+    session = watched()
+    for t in range(200, 2_001, 200):
+        session.on_command(.1, 0., t * MS)
+    assert session.on_status(mode, True, 2_010 * MS)
+    assert not session.on_runtime_stop(zero_ms * MS)
+    assert session.on_command(.1, 0., (zero_ms + 10) * MS) == "drop"
+
+
+@pytest.mark.parametrize("mode", [0, HOLD])
+def test_refusals_before_the_first_report_do_not_wait_for_a_hold(mode):
+    session = CommandSession(watch_mode=True)
+    for t in (0, RETRY_NS + 10 * MS):
+        assert session.on_command(.1, 0., t) == "enable"
+        session.on_enabled(False, t + 5 * MS)
+    session.on_status(mode, True, 1_100 * MS)
+    assert session.on_command(.1, 0., 1_200 * MS) == "enable"
+
+
 class Robot:
     """cmd_session, the runtime's stop logic and an autopilot that reports its mode late.
 

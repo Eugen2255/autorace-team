@@ -67,12 +67,12 @@ class LaserObservation:
 # not travel: the fused pose is kept and integration resumes from the new sample.
 # The runtime stops the robot when the odometry is silent, so a longer gap brings no more
 # travel. Only if the link to the autopilot is lost, the robot keeps its last command until
-# the autopilot's own time limit of 3 s.
+# the autopilot's own time limit of 3 s, however long the link stays away after that.
 MAX_WHEEL_SPEED_MPS = .60
 MAX_TURN_RPS = 1.5
 MAX_WHEEL_GAP_S = .30
 LOST_LINK_S, LOST_LINK_MPS, LOST_LINK_RPS = 3.5, .30, .80
-LOST_LINK_M = .50  # a longer step ends the runtime itself
+LOST_LINK_M, LOST_LINK_RAD = .50, 1.  # a longer step ends the runtime itself
 WHEEL_JUMP_MARGIN_M = .02
 WHEEL_JUMP_MARGIN_RAD = .10
 
@@ -80,12 +80,14 @@ WHEEL_JUMP_MARGIN_RAD = .10
 def is_jump(last, raw):
     step = math.hypot(raw.x - last.x, raw.y - last.y)
     turn = abs(math.remainder(raw.yaw - last.yaw, math.tau))
+    if max(abs(raw.x), abs(raw.y), abs(raw.yaw)) < 1e-9:  # a restarted source begins at zero
+        return max(step, turn) > 1e-9
     gap = max((raw.stamp - last.stamp) / 1e9, 0.)
-    driving = min(gap, MAX_WHEEL_GAP_S)
-    unlinked = gap if gap <= LOST_LINK_S else 0.
+    driving, unlinked = min(gap, MAX_WHEEL_GAP_S), min(gap, LOST_LINK_S)
     return (step > max(MAX_WHEEL_SPEED_MPS * driving,
                        min(LOST_LINK_MPS * unlinked, LOST_LINK_M)) + WHEEL_JUMP_MARGIN_M
-            or turn > max(MAX_TURN_RPS * driving, LOST_LINK_RPS * unlinked) + WHEEL_JUMP_MARGIN_RAD)
+            or turn > max(MAX_TURN_RPS * driving,
+                          min(LOST_LINK_RPS * unlinked, LOST_LINK_RAD)) + WHEEL_JUMP_MARGIN_RAD)
 
 
 class AnchoredOdometry:
@@ -142,11 +144,6 @@ class SectionSensors:
         self.use_imu_heading = use_imu_heading
         self.logger = node.get_logger()
         self.clock = node.get_clock()
-        self.imu = deque(maxlen=64)
-        self.odometry = deque(maxlen=32)
-        # Pictures and scans that may be newer than the odometry: on the robot it comes late.
-        self.pictures = deque(maxlen=8)
-        self.late_scans = deque(maxlen=5)
         self.clear()
         self.tf = Buffer(node=node)
         self.listener = TransformListener(self.tf, node)
@@ -159,10 +156,11 @@ class SectionSensors:
     def clear(self):
         self.camera = self.frame = self.scan = None
         self.lidar_at = 0., 0.  # in base_link
-        self.odometry.clear()
-        self.imu.clear()
-        self.pictures.clear()
-        self.late_scans.clear()
+        self.imu = deque(maxlen=64)
+        self.odometry = deque(maxlen=32)
+        # Pictures and scans that may be newer than the odometry: on the robot it comes late.
+        self.pictures = deque(maxlen=24)  # more than CAMERA_MAX_AGE_NS at 30 frames a second
+        self.late_scans = deque(maxlen=8)  # stamps and points in base_link
         self.track = HeadingOdometry() if self.use_imu_heading else AnchoredOdometry()
 
     def ros_now(self):
@@ -233,7 +231,7 @@ class SectionSensors:
             self.logger.warning(
                 f"Wheel odometry jumped to ({p.x:.3f}, {p.y:.3f}); keeping the fused pose")
         self.odometry.append(pose)
-        while self.late_scans and self.take_scan(self.late_scans[0]):
+        while self.late_scans and self.place_scan(*self.late_scans[0]):
             self.late_scans.popleft()
 
     def pose_is_due(self, stamp):
@@ -247,33 +245,36 @@ class SectionSensors:
         return pose if abs(pose.stamp - stamp) <= 120_000_000 else None
 
     def on_scan(self, msg):
-        stamp = stamp_ns(msg.header.stamp)
+        stamp, now = stamp_ns(msg.header.stamp), self.ros_now()
         latest = None if self.scan is None else self.scan.stamp
-        if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
+        if self.late_scans:
+            latest = self.late_scans[-1][0]
+        if stamp <= 0 or is_late_stamp(stamp, latest, now):
             return
-        if self.take_scan(msg):
+        base = None if stamp > now + POSE_LEAD_NS else self.base_points(msg)
+        if base is None:  # it shows nothing: the robot must not go by the scan before it
             self.late_scans.clear()
-        else:
+            self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, None)
+        elif self.late_scans or not self.place_scan(stamp, base):
             # /odom is late. The previous scan serves until its own age limit: a stop here
             # would end the runtime's control session.
-            self.late_scans.append(msg)
+            self.late_scans.append((stamp, base))
 
-    def take_scan(self, msg):
-        """Place the scan by the odometry; return False if its pose is not known yet."""
-        stamp = stamp_ns(msg.header.stamp)
-        pose = self.nearest_pose(stamp)
-        if pose is None:
-            return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
-        points = None
+    def base_points(self, msg):
+        """The points of a scan in base_link, or None if it cannot clear the way."""
         try:
             mount = self.tf.lookup_transform("base_link", msg.header.frame_id, Time()).transform
         except TransformException:
-            pass
-        else:
-            self.lidar_at = mount.translation.x, mount.translation.y
-            base = laser_points(msg, *self.lidar_at, yaw_of(mount.rotation))
-            if base is not None:
-                points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
+            return None
+        self.lidar_at = mount.translation.x, mount.translation.y
+        return laser_points(msg, *self.lidar_at, yaw_of(mount.rotation))
+
+    def place_scan(self, stamp, base):
+        """Place the scan by the odometry; return False if its pose is not known yet."""
+        pose = self.nearest_pose(stamp)
+        if pose is None:
+            return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
+        points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
         self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, points)
         return True
 

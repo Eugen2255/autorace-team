@@ -31,7 +31,7 @@ from std_msgs.msg import String
 
 
 IDLE = {"disabled", "waiting_for_command"}
-MOVING = {"forwarding", "parking"}
+MOVING = {"forwarding", "parking", "backing_up"}
 MODES = {4: "Hold", 15: "Guided"}
 INFO, WARNING = 20, 30
 LEVELS = {30: "WARN", 40: "ERROR", 50: "FATAL"}

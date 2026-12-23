@@ -76,11 +76,11 @@ class GateFinishNode(Node):
         if self.mission.stage in ("approach", "waiting_gate"):
             if abs(local[1]) > .14 or abs(local[2]) > .4:
                 return 0., 0., "off_route"
-        if self.mission.stage == "approach" or self.mission.watches_the_arm(local[0]):
+        if self.mission.stage == "approach" or self.mission.watches_the_arm():
             self.observe()
             origin = self.origin
             points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw)
-            self.mission.observe_arm(points, local[0], self.sensors.scan.stamp)
+            self.mission.observe_arm(points, self.sensors.scan.stamp)
         linear, angular, status = self.mission.command(local, now)
         if linear or angular:
             points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)

@@ -52,7 +52,10 @@ def test_red_and_yellow_lit_together_hold_the_robot():
     assert SignalWatch().read(both) == "red"
     changing = with_lamp(RED, "green", (x, y + 18))
     assert {lamp.color for lamp in lit_lamps(changing)} == {"red", "green"}
-    assert SignalWatch().read(changing) == "red"
+    watch = SignalWatch()
+    assert watch.read(RED) == "red"
+    assert watch.read(changing) == "red"
+    assert watch.read(GREEN) == "green"
 
 
 def test_distinguishes_acceleration_floor_from_braking_edge():

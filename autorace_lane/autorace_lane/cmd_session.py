@@ -16,7 +16,8 @@ is reported, enable control.
 A stop that nobody commanded is one of two kinds. The runtime stops by itself, for example
 after a gap in /ap/status: it sends one zero to /ap/cmd_vel first, and the session is opened
 again as soon as Hold is reported. An operator's stop comes without that zero, and control
-then stays off until the controller itself commands a stop. A hardware Safety stop or Disarm
+then stays off until the controller itself commands a stop. The two messages may be received
+in either order. A hardware Safety stop or Disarm
 is never overridden. It also ends the run: ~/motors_on turns the controller off, so releasing
 Safety or arming again does not set the robot in motion.
 
@@ -56,6 +57,8 @@ HOLD_PATIENCE_NS = 700_000_000
 GUIDED_PATIENCE_NS = 700_000_000
 # So many refusals in a row mean that the runtime still waits for a Hold it has not seen.
 REFUSALS_BEFORE_HOLD = 2
+# The runtime's zero may be received this much later than the Hold that it has asked for.
+LATE_ZERO_NS = 1_000_000_000
 
 
 def is_stop(linear, angular):
@@ -79,6 +82,7 @@ class CommandSession:
     def __init__(self, watch_mode=False):
         self.state = "idle"  # idle, enabling or active
         self.blocked = False  # stopped by the operator: wait for a commanded stop
+        self.blocked_ns = 0
         self.watch_mode = watch_mode
         self.mode = None  # the last one reported
         self.hold_due_ns = None  # when to ask for Hold ourselves; None if it is not awaited
@@ -152,18 +156,23 @@ class CommandSession:
 
     def on_status(self, mode, armed, now_ns):
         """Return True when the autopilot left Guided although no stop was commanded."""
+        # The runtime does not wait for Hold any longer either, or it never did: the first
+        # report shows that the robot was not in Guided.
+        if mode == HOLD or not armed or (self.mode is None and mode != GUIDED):
+            self.hold_due_ns = None
         self.mode = mode
-        if mode == HOLD or not armed:
-            self.hold_due_ns = None  # the runtime does not wait any longer either
         if (self.state == "active" and mode != GUIDED
                 and now_ns - self.active_since_ns > STATUS_GRACE_NS):
             self.state = "idle"
-            self.blocked = True
+            self.blocked, self.blocked_ns = True, now_ns
             return True
         return False
 
     def on_runtime_stop(self, now_ns):
         """The runtime has ended the session by itself; return True if that is news."""
+        if self.blocked and self.mode == HOLD and now_ns - self.blocked_ns <= LATE_ZERO_NS:
+            self.blocked = False  # so it was not the operator's Hold
+            return True
         if self.state == "idle":
             return False
         self.end(now_ns)

@@ -1,5 +1,4 @@
 import math
-from collections import deque
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -21,8 +20,6 @@ def make_sensors(use_imu_heading):
     sensors.use_imu_heading = use_imu_heading
     sensors.steady = sensors.clock = SimpleNamespace(now=lambda: Time(nanoseconds=NOW))
     sensors.logger = Mock()
-    sensors.imu, sensors.odometry = deque(maxlen=64), deque(maxlen=32)
-    sensors.pictures, sensors.late_scans = deque(maxlen=8), deque(maxlen=5)
     sensors.clear()
     return sensors
 
@@ -174,13 +171,23 @@ def test_camera_fault_matters_only_where_the_camera_is_used():
     (3_000, .30, True),
     (1_000, .45, False),  # farther than it can drive in that time
     (3_000, .80, False),
-    (8_000, .30, False),  # the autopilot has stopped the robot long ago: a new origin
+    (8_000, .30, True),  # it drove for the first 3 s
+    (8_000, .60, False),
 ])
 def test_travel_during_a_lost_link_is_counted(gap_ms, step_m, travelled):
     sensors = make_sensors(False)
     sensors.on_odom(odometry(NOW - (gap_ms + 50) * MS, 0., 0., 0.))
     sensors.on_odom(odometry(NOW - 50 * MS, step_m, 0., 0.))
     assert sensors.odometry[-1].x == pytest.approx(step_m if travelled else 0.)
+
+
+def test_odometry_that_begins_at_zero_again_has_been_restarted():
+    sensors = make_sensors(False)
+    sensors.on_odom(odometry(NOW - 9_000 * MS, .10, 0., 0.))
+    sensors.on_odom(odometry(NOW - 8_950 * MS, .12, 0., 0.))
+    sensors.on_odom(odometry(NOW - 100 * MS, 0., 0., 0.))
+    sensors.on_odom(odometry(NOW - 50 * MS, .01, 0., 0.))
+    assert sensors.odometry[-1].x == pytest.approx(.13)
 
 
 def test_restarted_odometry_is_noticed_by_its_heading_too():
@@ -196,3 +203,58 @@ def test_blind_scan_stops_the_robot_at_once():
     sensors.on_odom(odometry(NOW - 110 * MS, 0., 0., 0.))
     sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=40))
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+
+
+def test_blind_scan_stops_the_robot_before_its_pose_is_known():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=40))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+
+
+def test_late_scan_does_not_replace_a_newer_one():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_scan(laser_scan(NOW - 100 * MS))
+    sensors.on_scan(laser_scan(NOW - 150 * MS))
+    sensors.on_odom(odometry(NOW - 100 * MS, 0., 0., 0.))
+    assert sensors.scan.stamp == NOW - 100 * MS
+    # A blind scan stays in force too, whatever comes or waits for its pose.
+    sensors.on_scan(laser_scan(NOW - 40 * MS))
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=40))
+    sensors.on_scan(laser_scan(NOW - 50 * MS))
+    sensors.on_odom(odometry(NOW - 20 * MS, 0., 0., 0.))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+
+
+def test_scan_from_the_future_stops_the_robot_until_the_next_one():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_scan(laser_scan(NOW + 2_000 * MS))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+    sensors.on_scan(laser_scan(NOW - 230 * MS))
+    assert sensors.readiness(NOW, NOW) is None
+
+
+def test_scan_that_does_not_cover_a_sector_is_blind_there():
+    sensors = sensors_with_a_good_scan()
+    scan = laser_scan(NOW - 230 * MS)
+    scan.angle_min, scan.ranges = math.radians(15), [2.] * 331  # 15 to 345 degrees
+    sensors.on_scan(scan)
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+
+
+def test_fast_camera_and_late_odometry_still_give_pictures():
+    """30 frames a second, and the odometry comes 285 ms late."""
+    sensors = sensors_with_a_good_scan()
+    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
+    seen = last = 0
+    for step in range(1, 1001):
+        now = NOW + step * MS
+        sensors.steady = sensors.clock = SimpleNamespace(now=lambda now=now: Time(nanoseconds=now))
+        if step % 33 == 0:
+            sensors.on_image(stamped(frame, now))
+        if step % 20 == 0:
+            sensors.on_odom(odometry(now - 285 * MS, .001 * step, 0., 0.))
+        if step % 50 == 0:
+            picture = sensors.picture(last, now)
+            if picture is not None:
+                last, seen = picture[0], seen + 1
+    assert seen > 10

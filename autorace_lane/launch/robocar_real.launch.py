@@ -43,6 +43,9 @@ def generate_launch_description():
     robot_params = LaunchConfiguration("robot_params")
     session_manager = LaunchConfiguration("session_manager")
 
+    # Only cmd_session tells the controllers whether Safety is released.
+    wait_for_autopilot = {"wait_for_autopilot": ParameterValue(session_manager, value_type=bool)}
+
     def config(name):
         return PathJoinSubstitution([share, "config", name])
 
@@ -122,6 +125,7 @@ def generate_launch_description():
                     robot_params,
                     {"use_imu_heading": ParameterValue(
                         LaunchConfiguration("use_imu_heading"), value_type=bool)},
+                    wait_for_autopilot,
                     WALL_CLOCK,
                 ],
                 remappings=[("/imu", imu_topic), ("/camera/image_raw", image_topic)],
@@ -129,7 +133,8 @@ def generate_launch_description():
             Node(
                 package="autorace_lane", executable="lane_controller", output="screen",
                 condition=when(mode, "lane"),
-                parameters=[LaunchConfiguration("controller_params"), WALL_CLOCK],
+                parameters=[
+                    LaunchConfiguration("controller_params"), wait_for_autopilot, WALL_CLOCK],
             ),
             Node(
                 package="autorace_lane", executable="lane_guard", output="screen",

@@ -1,15 +1,19 @@
 import math
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import cv2
 from geometry_msgs.msg import PointStamped
 import numpy as np
 import pytest
+from rclpy.parameter import Parameter
 from rclpy.time import Time
 
 from autorace_lane import lap_node
 from autorace_lane.camera_model import CameraModel
 from autorace_lane.controller import LanePID, PIDConfig
+from autorace_lane.enable_switch import EnableSwitch
 from autorace_lane.gate_finish import GateFinishConfig
 from autorace_lane.landmarks import block_centres
 from autorace_lane.lap_node import SPEED, LapController
@@ -33,18 +37,25 @@ def lap():
     node.paths = connections()
     node.links = {"to_parking": "parking"}
     node.forget_lane()
-    node.switch = SimpleNamespace(motors_on=True)
+    node.parameters = {"enabled": True, "start_without_signal": False}
+    node.get_parameter = lambda name: SimpleNamespace(value=node.parameters[name])
+    node.declare_parameter = Mock(return_value=SimpleNamespace(value=False))
+    node.add_on_set_parameters_callback = node.create_subscription = Mock()
+    node.switch = EnableSwitch(node)
     node.last_time = NOW - 50_000_000
     node.new_lap()
     node.origin = node.first_origin = PlanarPose(0, 0, 0., 0., 0.)
-    node.correct_by_blocks, node.first_block, node.was_enabled = True, 1, True
+    node.correct_by_blocks, node.first_block = True, 1
     node.time = NOW
     clock = SimpleNamespace(now=lambda: Time(nanoseconds=node.time))
     node.steady, node.get_clock = clock, lambda: clock
-    node.parameters = {"enabled": True, "start_without_signal": False}
-    node.get_parameter = lambda name: SimpleNamespace(value=node.parameters[name])
-    node.set_parameters = lambda changes: node.parameters.update({p.name: p.value for p in changes})
     node.get_logger = Mock()
+
+    def set_parameters(changes):
+        assert node.switch.check(changes).successful
+        node.parameters.update({p.name: p.value for p in changes})
+
+    node.set_parameters = set_parameters
     node.pub, node.status = Mock(), Mock()
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, 0., 0., 0.)])
     node.sensors.scan.points = np.empty((0, 2))
@@ -53,6 +64,10 @@ def lap():
     node.sensors.pictures, node.sensors.lidar_at = [(NOW, None)], (0., 0.)
     node.readable = Mock(return_value=None)
     return node
+
+
+def enable(node, value):
+    node.set_parameters([Parameter("enabled", value=value)])
 
 
 def published(node):
@@ -195,6 +210,18 @@ def test_lane_middles_of_another_section_are_not_used(lap):
     lap.gate.lane.observe.assert_not_called()
 
 
+def test_lane_middle_from_the_future_does_not_hide_the_others(lap):
+    lap.camera = CameraModel()
+    lap.sensors.camera = SimpleNamespace(width=640, height=480)
+    lap.sensors.nearest_pose.return_value = lap.sensors.odometry[0]
+    lap.sensors.pose_is_due = lambda stamp: stamp > NOW
+    see_lane(lap, NOW + 2_000_000_000, .5)
+    see_lane(lap, NOW - 10_000_000, .5)
+    lane = Mock()
+    lap.observe_lane(lane, GATE)
+    lane.observe.assert_called_once()
+
+
 def see_lane(node, stamp, center, row=.565):
     """The detector's message; without a lane its point is not a number."""
     msg = PointStamped()
@@ -243,21 +270,30 @@ def in_track(node, points):
 def test_enabling_again_begins_a_new_lap(lap):
     put(lap, "roadworks", ROADWORKS)
     lap.status("first_block", "left")
-    lap.parameters["enabled"] = False
+    enable(lap, False)
     lap.tick()
     assert (lap.phase, lap.start.state, lap.first_block) == ("start", "waiting_green", None)
-    lap.parameters["enabled"] = True
+    enable(lap, True)
     lap.start_command = Mock(return_value=(0., 0., "waiting_green"))
     lap.tick()
     # The start line is where the robot stands now, not where it stood the first time.
     assert lap.global_pose(lap.sensors.odometry[0]) == pytest.approx(START)
 
 
+def test_run_ended_and_enabled_again_between_two_ticks_begins_a_new_lap(lap):
+    put(lap, "to_parking", lap.paths["to_parking"][30, :3])
+    assert drive(lap, .1)[-1][0] > 0
+    enable(lap, False)
+    enable(lap, True)
+    assert drive(lap, .05) == [(0., 0.)]
+    assert lap.stage() == "start/waiting_green"
+
+
 def test_new_lap_needs_a_new_green(lap):
     lap.start.state = "stopped"
-    lap.parameters["enabled"] = False
+    enable(lap, False)
     lap.tick()
-    lap.parameters["enabled"] = True
+    enable(lap, True)
     lap.observation = Mock(return_value=None)
     assert not any(any(command) for command in drive(lap, 3.))
 
@@ -274,10 +310,40 @@ def test_operator_can_start_without_the_signal_once(lap):
     assert not any(any(command) for command in drive(lap, 1.))
     lap.parameters["start_without_signal"] = True
     assert drive(lap, 1.)[-1][0] > 0
+    drive(lap, 20., until=lambda: lap.phase == "to_bumps")
     assert not lap.parameters["start_without_signal"]
 
 
-@pytest.mark.parametrize("state", ["accelerating", "stopped"])
+def test_obstacle_on_the_line_does_not_cancel_the_request_to_start(lap):
+    lap.observation = Mock(return_value=None)
+    lap.parameters["start_without_signal"] = True
+    in_track(lap, [(START[0] + .13, START[1])])
+    commands = drive(lap, 5.)
+    assert any(any(command) for command in commands[:5])
+    assert not any(any(command) for command in commands[-40:])
+    in_track(lap, [])
+    assert drive(lap, 1.)[-1][0] > .2
+
+
+def test_red_frame_between_two_ticks_interrupts_the_green(lap):
+    lap.readable = lambda picture: picture
+    lap.start.signal = Mock(read=lambda picture: picture)
+    lap.sensors.pictures = [(NOW - 200_000_000, "red")]
+    lap.tick()
+    colors = ("green", "green", "red", "green", "green", "green", "green")
+    for number, color in enumerate(colors):  # 30 frames and 20 ticks a second
+        stamp = NOW + 33_000_000 * number
+        lap.sensors.pictures.append((stamp, color))
+        lap.time = stamp + 1_000_000
+        if number % 3:
+            lap.tick()
+        assert lap.start.state == "waiting_green"
+    lap.sensors.pictures += [(stamp + 33_000_000, "green")]
+    drive(lap, .05)
+    assert lap.start.state == "accelerating"
+
+
+@pytest.mark.parametrize("state", ["braking", "stopped"])
 def test_late_request_to_start_without_the_signal_is_forgotten(lap, state):
     lap.observation = Mock(return_value=None)
     lap.start.state = state
@@ -287,7 +353,8 @@ def test_late_request_to_start_without_the_signal_is_forgotten(lap, state):
 
 
 def test_disabling_cancels_the_request_to_start_without_the_signal(lap):
-    lap.parameters.update(enabled=False, start_without_signal=True)
+    enable(lap, False)
+    lap.parameters["start_without_signal"] = True
     lap.tick()
     assert not lap.parameters["start_without_signal"]
     lap.parameters["start_without_signal"] = True  # given before the robot is enabled
@@ -368,14 +435,15 @@ def test_two_late_frames_do_not_send_the_robot_off_the_camera(lap):
 
 
 @pytest.mark.parametrize("side", [1, -1])
-def test_displaced_blocks_are_judged_together(lap, side):
-    """The blocks stand 16 cm farther along the lane than they should."""
+@pytest.mark.parametrize("shift", [.16, -.16])
+def test_displaced_blocks_are_judged_together(lap, side, shift):
+    """The blocks stand 16 cm farther along the lane than they should, or nearer."""
     put(lap, "roadworks", ROADWORKS)
     lap.first_block, lap.correct_by_blocks = None, False
     config = lap.roadworks
     points = []
     for number in range(3):
-        centre = config.first_block_m + .16 + number * config.block_spacing_m
+        centre = config.first_block_m + shift + number * config.block_spacing_m
         points += [(centre - .042, side * (-1)**number * .188 + dy)
                    for dy in np.linspace(-.05, .05, 6)]
     points = from_local(np.array(points), *ROADWORKS)
@@ -384,6 +452,48 @@ def test_displaced_blocks_are_judged_together(lap, side):
     assert lap.first_block is None
     drive(lap, 2.)
     assert lap.first_block == side
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_scans_that_disagree_do_not_hold_the_robot(lap, side):
+    put(lap, "roadworks", ROADWORKS)
+    lap.first_block, lap.correct_by_blocks = None, False
+    config, ahead = lap.roadworks, []
+    for first, blocks in ((side, 1), (-side, 3)):  # the first block alone, or all of them
+        ahead.append(from_local(np.array([
+            (config.first_block_m + number * config.block_spacing_m - .042,
+             first * (-1)**number * .188 + dy)
+            for number in range(blocks) for dy in np.linspace(-.05, .05, 8)]), *ROADWORKS))
+    for tick in range(130):
+        in_track(lap, ahead[tick % 2])
+        drive(lap, .05)
+    assert lap.first_block is not None
+
+
+def test_robot_stuck_at_a_block_backs_up_and_tries_again(lap):
+    """It has taken the first block to be on the other side and drives into it."""
+    put(lap, "roadworks", ROADWORKS)
+    lap.first_block = 1
+    faces = [(dx, dy) for dx in (-.042, .042) for dy in np.linspace(-.042, .042, 10)]
+    in_track(lap, np.concatenate([
+        centre + faces for centre in block_centres(-1, lap.roadworks)]))
+    commands = drive(lap, 60., until=lambda: lap.phase == "to_parking")
+    assert lap.phase == "to_parking"
+    assert min(linear for linear, _ in commands) == -.06
+    assert lap.first_block == -1
+
+
+@pytest.mark.parametrize("correct", [True, False])
+def test_place_by_the_blocks_is_kept_only_if_they_stand_where_they_should(lap, correct):
+    put(lap, "roadworks", ROADWORKS)
+    lap.correct_by_blocks, before = correct, lap.origin
+    lap.try_again(.6)
+    lap.origin = after = PlanarPose(0, 0, .05, 0., 0.)
+    lap.first_block = 1
+    x, y = from_local(np.array([[lap.roadworks.finish_m + .01, 0.]]), *ROADWORKS)[0]
+    lap.roadworks_command((x, y, ROADWORKS[2]), lap.time)
+    assert lap.phase == "to_parking"
+    assert lap.origin == (after if correct else before)
 
 
 def test_roadworks_without_any_block_are_passed(lap):
@@ -412,7 +522,7 @@ def test_obstacle_beside_the_path_is_passed_closer_after_a_wait(lap):
     # An obstacle in the middle of the way still stops the robot.
     x, y, _ = lap.global_pose(lap.sensors.odometry[0])
     in_track(lap, [(x + .10, y)])
-    assert not any(any(command) for command in drive(lap, 6.))
+    assert not any(any(command) for command in drive(lap, 6.)[1:])
 
 
 def test_flickering_obstacle_beside_the_path_is_passed_too(lap):
@@ -429,10 +539,62 @@ def test_flickering_obstacle_beside_the_path_is_passed_too(lap):
 @pytest.mark.parametrize("arrived, passes", [(.60, False), (1.40, True)])
 def test_obstacle_is_passed_closely_only_behind_the_barrier(lap, arrived, passes):
     put(lap, "gate", (GATE[0] - arrived, GATE[1], math.pi))
-    lap.gate.stage, lap.gate.left_at_m = "to_finish", .49
+    lap.gate.stage = "to_finish"
     in_track(lap, [(GATE[0] - arrived - .12, GATE[1] - .124)])
     commands = drive(lap, 5.)
     assert any(any(command) for command in commands) is passes
+
+
+def test_squeezing_ends_before_the_barrier(lap):
+    put(lap, "gate", GATE)
+    lap.squeezing, lap.obstacle_ticks = True, 100
+    in_track(lap, [(GATE[0] - .12, GATE[1] - .124)])
+    assert not any(any(command) for command in drive(lap, 1.))
+
+
+def test_arc_that_the_runtime_makes_of_the_command_is_checked_too(lap):
+    put(lap, "to_gate", lap.paths["to_gate"][5, :3])
+    lap.sensors.odometry = [PlanarPose(NOW, NOW, 0., 0., 0.)]
+    lap.sensors.scan.points = np.array([[-.280, .088]])
+    assert lap.blocked(lap.sensors.odometry[0], -.12, .60)  # driven as -0.10 m/s, 0.30 rad/s
+    lap.sensors.scan.points = np.array([[-.30, .20]])
+    assert not lap.blocked(lap.sensors.odometry[0], -.12, .60)
+
+
+def gate_frame(position):
+    name = Path(__file__).resolve().parents[2] / "fixtures" / "gate_frames" / f"{position}.png"
+    return cv2.imread(str(name))
+
+
+@pytest.mark.parametrize("camera, lidar", [(True, False), (False, True), (True, True)])
+def test_camera_and_lidar_hold_the_robot_at_the_barrier(lap, camera, lidar):
+    put(lap, "gate", (GATE[0] - .49, GATE[1], math.pi))
+    lap.camera = CameraModel()
+    lap.gate.stage, lap.gate.stopped_ns = "waiting_gate", lap.time
+
+    def look(position):
+        lap.observation = lambda: (
+            gate_frame(position), lap.global_pose(lap.sensors.odometry[0]), lap.time)
+
+    look("closed" if camera else "open")
+    in_track(lap, [(GATE[0] - 1.02, GATE[1] - y) for y in (.09, .11, .13)] if lidar else [])
+    assert not any(any(command) for command in drive(lap, 5.))
+    assert (lap.gate.closed_seen, lap.gate.arm_seen) == (camera, lidar)
+    look("open")
+    in_track(lap, [])
+    assert drive(lap, 1.)[-1][0] > 0
+
+
+@pytest.mark.parametrize("occupied", [0, 1])
+def test_free_cell_is_chosen_by_the_scan(lap, occupied):
+    config = lap.parking_config
+    put(lap, "parking", PARKING)
+    lap.parking.stage = "selecting"
+    in_track(lap, from_local(np.array([
+        (config.cells[occupied] + dx, config.marker_y_m) for dx in np.linspace(-.05, .05, 8)
+    ]), *PARKING))
+    drive(lap, 10., until=lambda: lap.parking.free_cell is not None)
+    assert lap.parking.free_cell == 1 - occupied
 
 
 def test_occupied_cell_is_left_again(lap):

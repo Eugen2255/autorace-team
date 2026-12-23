@@ -1,10 +1,11 @@
 """Safety and Disarm end the attempt: the controller has to be enabled again after them.
 
 Without this the robot would drive off by itself as soon as Safety is released, for example
-when it has just been carried back to the start line.
+when it has just been carried back to the start line. On the robot the controller cannot be
+enabled either before the autopilot has reported its state.
 """
 
-from rcl_interfaces.msg import SetParametersResult
+from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool
@@ -19,15 +20,29 @@ class EnableSwitch:
 
     def __init__(self, node):
         self.node = node
-        self.motors_on = True  # in the simulator nobody reports otherwise
+        self.ended = False
+        # In the simulator nobody reports the state of the motors: they are always on.
+        waits = node.declare_parameter("wait_for_autopilot", False,
+                                       descriptor=ParameterDescriptor(read_only=True)).value
+        self.motors_on = None if waits else True
         node.add_on_set_parameters_callback(self.check)
         node.create_subscription(Bool, MOTORS_TOPIC, self.on_motors, LATCHED)
+        if waits and node.get_parameter("enabled").value:
+            node.set_parameters([Parameter("enabled", value=False)])
 
     def check(self, parameters):
-        if not self.motors_on and any(p.name == "enabled" and p.value for p in parameters):
-            return SetParametersResult(
-                successful=False, reason="Safety is on or the robot is disarmed")
+        values = [p.value for p in parameters if p.name == "enabled"]
+        if any(values) and not self.motors_on:
+            return SetParametersResult(successful=False, reason=(
+                "The autopilot has not reported its state yet" if self.motors_on is None
+                else "Safety is on or the robot is disarmed"))
+        self.ended |= False in values
         return SetParametersResult(successful=True)
+
+    def take_end(self):
+        """Whether the run was ended since the last call, even if it is enabled again."""
+        ended, self.ended = self.ended, False
+        return ended
 
     def on_motors(self, msg):
         self.motors_on = msg.data
