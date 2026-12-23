@@ -284,3 +284,15 @@ def test_fast_camera_and_late_odometry_still_give_pictures():
             if picture is not None:
                 last, seen = picture[0], seen + 1
     assert seen > 10
+
+
+@pytest.mark.parametrize("ages_ms, warns", [
+    ([280] * 60, False), ([350] * 30, False), ([350] * 60, True), (([350] * 30 + [100]) * 3, False),
+])
+def test_odometry_stamps_that_stay_old_are_reported(ages_ms, warns):
+    sensors, time = make_sensors(False), SimpleNamespace(now=NOW)
+    sensors.steady = sensors.clock = SimpleNamespace(now=lambda: Time(nanoseconds=time.now))
+    for age in [100, *ages_ms]:
+        time.now += 50 * MS
+        sensors.on_odom(odometry(time.now - age * MS, 0., 0., 0.))
+    assert sensors.logger.warning.called == warns

@@ -1,6 +1,6 @@
 """One command publisher for the continuous AutoRace 2026 course.
 
-enabled:=true begins a new lap from the start line, enabled:=false ends it. By the race rules
+enabled:=true begins a new lap from the start line, enabled:=false or the finish ends it. By the race rules
 a failed station costs its own points only, so no station holds the robot for good: every
 wait for a camera or lidar reading has a limit and a second-best decision after it.
 """
@@ -53,6 +53,10 @@ SPEED = {
 # Share of the error seen in one scan that is corrected at once. The lidar gives ten scans
 # a second, so the place settles within a second and the noise averages out.
 CORRECTION_GAIN = .3
+# From beyond the roadworks only two blocks may be seen. If they stand a few centimetres off in
+# opposite directions, they look turned by up to 10 degrees, so there the heading of the
+# odometry counts more.
+TURN_GAIN_BEYOND = .03
 
 # How long the robot stands before it goes on without the reading it waits for, seconds.
 LANE_PATIENCE_S = 1.5  # in all, then the zigzag is driven by odometry...
@@ -238,7 +242,10 @@ class LapController(Node):
                          self.roadworks, self.sensors.lidar_at)
         if fix is None:
             return
-        self.move_to(raw, np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw])))
+        is_beyond = self.phase not in ("bumps", "to_roadworks", "roadworks")
+        turn_gain = TURN_GAIN_BEYOND if is_beyond else CORRECTION_GAIN
+        self.move_to(raw, np.add(place, (CORRECTION_GAIN * fix.dx, CORRECTION_GAIN * fix.dy,
+                                         turn_gain * fix.dyaw)))
 
     def move_to(self, raw, place):
         """Take the robot to be at this place on the track."""
@@ -502,6 +509,7 @@ class LapController(Node):
             self.get_logger().warning("The arm is down again: back to the stop line")
         if self.gate.stage == "finished":
             self.enter("finished")
+            self.switch.is_over = True  # the next enabled:=true begins a new lap
         return linear, angular, status
 
     def command(self, pose, now, wall, dt):

@@ -130,6 +130,9 @@ LIDAR_DOUBTED_S = 20.
 # The reasons to go against one of the sensors: afterwards it does not stop the robot again.
 CAMERA_DOUBTED = "the flag is up and has left the scans, the camera sees something red in the lane"
 LIDAR_DOUBTED = "the camera sees that the arm is up, the lidar sees something else"
+# If one sensor alone has turned the robot back from under the arm so many times, and at the
+# line sees nothing, it is mistaken. The other one can release the robot for good then.
+FALSE_RETURNS = 2
 # The arm may come down again. Closer to it than this the robot could not stop before it.
 LAST_STOP_M = .20
 
@@ -198,6 +201,9 @@ class GateFinish:
         self.lowered, self.lowered_here = Run(), Run()
         self.arm, self.free = Run(), Run()  # the lidar's scans: the arm is there, it is not
         self.released_by = None
+        self.seen_back_by = set()  # sensors that have seen the arm come down again
+        self.returns = {"camera": 0, "lidar": 0}  # because of this sensor alone
+        self.doubted = set()  # sensors that do not turn the robot back any more
         self.route = final_route(config)
         self.index = 0
         self.reach = REACH_M
@@ -308,9 +314,38 @@ class GateFinish:
             return "no arm was seen at all"
         return None
 
+    def note_the_arm(self):
+        """Remember which sensors have seen the arm down again since the robot was released."""
+        self.seen_back_by |= {name for name, run in (("camera", self.closed), ("lidar", self.arm))
+                              if run.count >= 2} - self.doubted
+
+    def release(self, now):
+        """The reason to drive on, or None; what one sensor alone gets wrong is not trusted."""
+        if self.seen_back_by:
+            self.note_the_arm()  # the other sensor may see it only from the line
+        reason = self.way_is_free(now)
+        if reason is None:
+            return None
+        doubted = {CAMERA_DOUBTED: "camera", LIDAR_DOUBTED: "lidar"}.get(reason)
+        alone = min(self.seen_back_by) if len(self.seen_back_by) == 1 else None
+        if alone and doubted is None and self.returns[alone] + 1 >= FALSE_RETURNS:
+            flag_is_up = self.opened.lasts(SURELY_OPEN_S, now)
+            arm_has_gone = self.arm_seen and self.free.lasts(LIDAR_FREE_S, now)
+            if arm_has_gone if alone == "camera" and self.arm_seen else flag_is_up:
+                doubted = alone
+            elif (now - self.stopped_ns) / 1e9 < NOTHING_SEEN_S:
+                return None
+        if alone:
+            self.returns[alone] += 1
+        if doubted:
+            self.doubted.add(doubted)
+        self.seen_back_by.clear()
+        self.closed.clear()  # from now on only a new picture of the lowered arm counts
+        return reason
+
     def arm_came_back(self):
-        return (self.closed.count >= 2 and self.released_by != CAMERA_DOUBTED
-                or self.arm.count >= 2 and self.released_by != LIDAR_DOUBTED)
+        self.note_the_arm()
+        return bool(self.seen_back_by)
 
     def aligned(self, pose):
         """Pose in the frame of the lane: y = 0 is its middle, the stop line is at stop_line_m."""
@@ -356,14 +391,14 @@ class GateFinish:
             speed = min(c.approach_speed_mps, max(MIN_SPEED_MPS, 1.8 * remaining))
             return speed, self.angular(yaw, 0., 0., speed, y), "forwarding"
         if self.stage == "waiting_gate":
-            self.released_by = self.way_is_free(now)
+            self.released_by = self.release(now)
             if self.released_by:
                 self.stage = "to_finish"
                 self.index = int(np.argmin((self.route[:, 0]-x)**2 + (self.route[:, 1]-y)**2))
             return 0., 0., "waiting_gate"
         if self.stage == "finished":
             return 0., 0., "finished"
-        if self.stage == "to_finish" and self.watches_the_arm() and self.arm_came_back():
+        if self.watches_the_arm() and self.arm_came_back():
             # So close to the arm the camera may not see its flag, whether it is up or down.
             self.stage = "backing_up"
         if self.stage == "backing_up":

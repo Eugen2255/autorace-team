@@ -102,7 +102,10 @@ def generate_launch_description():
             package="v4l2_camera", executable="v4l2_camera_node", name="v4l2_camera",
             output="screen", condition=when(LaunchConfiguration("camera_driver"), "v4l2_camera"),
             parameters=[robot_params, WALL_CLOCK],
-            remappings=[("image_raw", image_topic), ("camera_info", "/camera/camera_info")],
+            # On Humble the compressed picture does not follow the name of the raw one.
+            remappings=[("image_raw", image_topic),
+                        ("image_raw/compressed", [image_topic, "/compressed"]),
+                        ("camera_info", "/camera/camera_info")],
             # Humble knows only this name; Lyrical uses it too, with a deprecation warning.
             additional_env={"FASTRTPS_DEFAULT_PROFILES_FILE": config("camera_buffer.xml")},
         ),

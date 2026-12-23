@@ -180,8 +180,8 @@ class CommandSession:
 
 
 class CommandSessionNode(Node):
-    def __init__(self):
-        super().__init__("cmd_session")
+    def __init__(self, **node_options):
+        super().__init__("cmd_session", **node_options)
         read_only = ParameterDescriptor(read_only=True)
 
         def name(parameter, default):

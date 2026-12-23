@@ -1,8 +1,14 @@
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from geometry_msgs.msg import TwistStamped
 import pytest
+import rclpy
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from std_srvs.srv import SetBool
 
 from autorace_lane.cmd_session import (
     CALL_TIMEOUT_NS, GUIDED, HOLD, HOLD_PATIENCE_NS, MAX_COMMAND_AGE_NS, MAX_COMMAND_LEAD_NS,
@@ -434,3 +440,114 @@ def test_safety_is_reported_to_the_controllers_once():
     robot.run(1., 0.)
     reports = [call.args[0].data for call in robot.node.motors_pub.publish.call_args_list]
     assert reports == [True, False, True]
+
+
+def broken(client, fault):
+    """The same client, whose service is not there, refuses, answers nothing or fails."""
+    if fault == "not ready":
+        return SimpleNamespace(service_is_ready=lambda: False, call_async=client.call_async)
+
+    def call_async(request):
+        future = client.call_async(request)
+        if fault == "error":
+            future.result = Mock(side_effect=RuntimeError("lost"))
+        elif fault == "nothing":
+            future.result = lambda: None
+        else:
+            future.result = lambda: SimpleNamespace(status=False, success=False, message="")
+        return future
+    return SimpleNamespace(service_is_ready=lambda: True, call_async=call_async)
+
+
+@pytest.mark.parametrize("service", ["mode_client", "enable_client"])
+@pytest.mark.parametrize("fault", ["not ready", "refused", "nothing", "error"])
+def test_robot_drives_as_soon_as_a_failing_service_works_again(service, fault):
+    robot = Robot(0)
+    client = getattr(robot.node, service)
+    setattr(robot.node, service, broken(client, fault))
+    robot.run(3., .1)
+    assert robot.driven == 0
+    assert 3 <= robot.node.attempt <= 7  # every half a second and more, not in every tick
+    assert robot.node.get_logger().warning.called
+    setattr(robot.node, service, client)
+    robot.run(3., .1)
+    assert robot.driven > 10
+
+
+@pytest.mark.parametrize("reported, seconds", [(True, .3), (False, 1.)])
+def test_control_is_requested_when_guided_is_reported_or_overdue(enabling_node, reported, seconds):
+    node = enabling_node
+    node.session.watch_mode, node.session.mode, node.motors_on = True, HOLD, True
+    node.mode_client = None
+    accepted = Mock()
+    accepted.result.return_value = SimpleNamespace(status=True)
+    node.after_mode(node.attempt, accepted)
+    requested = None
+    for t in range(150, 2_000, 50):
+        node.now.return_value = t * MS
+        node.session.on_command(.1, 0., t * MS)
+        if reported and t == 300:
+            node.on_status(SimpleNamespace(mode=GUIDED, armed=True, flying=True))
+        node.on_tick()
+        if node.request_enable.called:
+            requested = t / 1000
+            break
+    assert requested == pytest.approx(seconds, abs=.2)
+
+
+@pytest.mark.parametrize("watch_mode, mode", [(False, None), (False, HOLD), (True, GUIDED)])
+def test_control_is_requested_at_once_if_no_report_is_awaited(enabling_node, watch_mode, mode):
+    enabling_node.session.watch_mode, enabling_node.session.mode = watch_mode, mode
+    accepted = Mock()
+    accepted.result.return_value = SimpleNamespace(status=True)
+    enabling_node.after_mode(enabling_node.attempt, accepted)
+    enabling_node.request_enable.assert_called_once_with(enabling_node.attempt)
+
+
+def test_node_enables_control_and_forwards_commands_without_an_autopilot():
+    context = rclpy.Context()
+    context.init(["--ros-args", "-p", "mode_service:=''", "-p", "status_topic:=''"], domain_id=87)
+    nodes = [CommandSessionNode(context=context), rclpy.create_node("runtime", context=context)]
+    session, runtime = nodes
+    executor = SingleThreadedExecutor(context=context)
+    for node in nodes:
+        executor.add_node(node)
+    enabled, received = [], []
+
+    def enable(request, response):
+        enabled.append(request.data)
+        response.success = True
+        return response
+
+    runtime.create_service(SetBool, "/robocar/enable_control", enable)
+    runtime.create_subscription(TwistStamped, "/cmd_vel", received.append, 10)
+    output = runtime.create_publisher(TwistStamped, "/ap/cmd_vel", qos_profile_sensor_data)
+    request = runtime.create_publisher(TwistStamped, "/cmd_vel_request", 1)
+
+    def drive(until, seconds=15.):
+        deadline = time.monotonic() + seconds
+        while not until() and time.monotonic() < deadline:
+            request.publish(velocity_message(.1, .2, runtime.get_clock().now().to_msg()))
+            executor.spin_once(timeout_sec=.02)
+            time.sleep(.01)
+        return until()
+
+    try:
+        assert drive(lambda: len(received) > 3)
+        assert enabled == [True]
+        assert {(m.twist.linear.x, m.twist.angular.z) for m in received} == {(.1, .2)}
+        # The runtime's own zero ends the session, and the next motion enables it again.
+        output.publish(velocity_message(0., 0., runtime.get_clock().now().to_msg()))
+        assert drive(lambda: len(enabled) == 2)
+        # Silence of the controller stops the robot.
+        assert drive(lambda: session.session.state == "active")
+        received.clear()
+        deadline = time.monotonic() + 5.
+        while not received or received[-1].twist.linear.x:
+            assert time.monotonic() < deadline
+            executor.spin_once(timeout_sec=.05)
+    finally:
+        for node in nodes:
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()

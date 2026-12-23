@@ -3,7 +3,9 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
+from launch import LaunchContext
 from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch_ros.actions import Node
 import pytest
 from sensor_msgs.msg import Image, Imu, LaserScan
 
@@ -78,13 +80,31 @@ def test_autopilot_ned_imu_does_not_pass_as_a_heading():
     assert not imu(msg)[0]
 
 
-def recorded_command(monkeypatch, distro):
-    monkeypatch.setenv("ROS_DISTRO", distro)
+def launch_entities():
     path = Path(__file__).resolve().parents[1] / "launch" / "robocar_real.launch.py"
     spec = importlib.util.spec_from_file_location("robocar_real_launch", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    entities = module.generate_launch_description().entities
+    return module.generate_launch_description().entities
+
+
+def test_camera_driver_publishes_the_compressed_picture_where_it_is_recorded(monkeypatch):
+    monkeypatch.setenv("ROS_DISTRO", "humble")
+    context = LaunchContext()
+    for entity in launch_entities():
+        if isinstance(entity, DeclareLaunchArgument):
+            entity.execute(context)
+        elif isinstance(entity, Node) and entity.node_executable == "v4l2_camera_node":
+            driver = entity
+    context.launch_configurations["camera_driver"] = "v4l2_camera"
+    driver._perform_substitutions(context)
+    names = dict(driver.expanded_remapping_rules)
+    assert names["image_raw/compressed"] == names["image_raw"] + "/compressed"
+
+
+def recorded_command(monkeypatch, distro):
+    monkeypatch.setenv("ROS_DISTRO", distro)
+    entities = launch_entities()
     recorder, = (entity for entity in entities if isinstance(entity, ExecuteProcess)
                  and type(entity) is ExecuteProcess)
     defaults = {entity.name: "".join(part.text for part in entity.default_value)

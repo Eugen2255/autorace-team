@@ -363,3 +363,72 @@ def test_lane_far_from_the_expected_one_is_ignored():
     mission = GateFinish(config)
     mission.lane.observe(.35, config.lane_search_m + .02, (0., 0., 0.))
     assert mission.aligned((.2, .01, .1)) == pytest.approx((.2, .01, .1))
+
+
+def drive_under_the_arm(gate, sees):
+    """From the line until the robot has passed the arm or is back at the line.
+
+    sees(x) gives what the camera and the lidar see from there.
+    """
+    mission, x = gate.mission, gate.pose[0]
+    while mission.stage != "waiting_gate" and mission.watches_the_arm():
+        gate.now += 100_000_000
+        position, points = sees(x)
+        mission.observe(None, position, x, gate.now)
+        mission.observe_arm(points, gate.now)
+        x += .1 * mission.command((x, 0., 0.), gate.now)[0]
+    return mission.stage
+
+
+@pytest.mark.parametrize("before, at_the_line, nearer, last_wait", [
+    ((("closed", FLAG),), ("open", POST), ("closed", POST), 3.),
+    ((("closed", FLAG),), ("open", POST), ("both", POST), 3.),
+    ((("closed", POST),), ("open", POST), ("closed", POST), 1.),
+    ((("closed", FLAG),), ("open", POST), ("open", FLAG), 1.),
+])
+def test_sensor_that_is_mistaken_near_the_arm_turns_the_robot_back_only_twice(
+        before, at_the_line, nearer, last_wait):
+    gate = Gate()
+    for reading in before:
+        gate.see(*reading, 4.)
+    for number in range(3):
+        waited = gate.see(*at_the_line, 20.)
+        assert waited == pytest.approx(last_wait, abs=.3) if number == 2 else waited < 1.
+        stage = drive_under_the_arm(gate, lambda x: nearer if x > .60 else at_the_line)
+        assert stage == ("to_finish" if number == 2 else "waiting_gate")
+
+
+@pytest.mark.parametrize("scan_from", [.49, .60], ids=["from the line only", "on the way"])
+def test_arm_that_both_sensors_see_turns_the_robot_back_every_time(scan_from):
+    gate = Gate()
+    gate.see("closed", FLAG, 4.)
+    for _ in range(5):
+        assert gate.see("open", POST, 20.) is not None
+        assert drive_under_the_arm(gate, lambda x: (
+            ("closed" if x > .60 else None), FLAG if x > scan_from > .50 else POST,
+        )) == "waiting_gate"
+        assert gate.see("closed", FLAG, 1.) is None
+    assert not gate.mission.doubted
+    assert gate.see("open", POST, 20.) is not None
+    assert drive_under_the_arm(gate, lambda x: ("open", POST)) == "to_finish"
+
+
+def test_mistaken_sensor_does_not_hold_the_robot_without_the_other_one():
+    gate = Gate()
+    gate.see("closed", POST, 4.)
+    for wait in (3., 3., 12., 12.):  # the raised flag is never recognised
+        assert gate.see(None, POST, 20.) == pytest.approx(wait, abs=.3)
+        assert drive_under_the_arm(
+            gate, lambda x: ("closed" if x > .60 else None, POST)) == "waiting_gate"
+
+
+def test_camera_that_died_with_the_arm_in_sight_does_not_turn_the_robot_back():
+    gate = Gate()
+    gate.see("closed", FLAG, 4.)
+    mission = gate.mission
+    while mission.stage == "waiting_gate":
+        gate.now += 100_000_000
+        mission.observe_arm(POST, gate.now)
+        mission.command(AT_LINE, gate.now)
+    assert mission.released_by == "the lidar no longer sees the arm"
+    assert mission.command((.52, 0., 0.), gate.now)[0] > 0

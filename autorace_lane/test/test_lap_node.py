@@ -164,6 +164,22 @@ def test_each_scan_corrects_once_and_in_part(lost):
     assert error_m(lost) == after
 
 
+@pytest.mark.parametrize("phase, turned", [("roadworks", True), ("parking", False)])
+def test_two_displaced_blocks_seen_from_the_parking_do_not_turn_the_robot(lap, phase, turned):
+    parked = -.68, .72, math.pi / 2
+    raw = PlanarPose(NOW, NOW, parked[0] - START[0], parked[1] - START[1], parked[2])
+    blocks = block_centres(-1, lap.roadworks) + [[0., .045], [0., -.045], [0., .045]]
+    lap.phase, lap.first_block, lap.sensors.odometry = phase, -1, [raw]
+    lap.sensors.scan = SimpleNamespace(stamp=1, points=from_local(
+        lidar_hits(parked, blocks[1:]), raw.x, raw.y, raw.yaw))
+    for stamp in range(1, 11):
+        lap.sensors.scan.stamp = stamp
+        lap.correct_place(raw)
+    x, y, yaw = lap.global_pose(raw)
+    assert (abs(math.degrees(yaw - parked[2])) > 4.) == turned
+    assert math.dist((x, y), parked[:2]) < (.30 if turned else .08)
+
+
 def test_correction_can_be_switched_off(lost):
     lost.correct_by_blocks = False
     lost.correct_place(lost.sensors.odometry[0])
@@ -279,6 +295,19 @@ def test_enabling_again_begins_a_new_lap(lap):
     lap.tick()
     # The start line is where the robot stands now, not where it stood the first time.
     assert lap.global_pose(lap.sensors.odometry[0]) == pytest.approx(START)
+
+
+def test_enabling_after_the_finish_begins_a_new_lap(lap):
+    put(lap, "gate", GATE)
+    lap.gate.stage = "finished"
+    lap.tick()
+    assert lap.phase == "finished"
+    drive(lap, 1.)
+    assert lap.phase == "finished"
+    lap.set_parameters([Parameter("enabled", value=True)])
+    lap.sensors.readiness.return_value = "camera_silent"
+    lap.tick()
+    assert (lap.phase, lap.stage()) == ("start", "start/waiting_green")
 
 
 def test_run_ended_and_enabled_again_between_two_ticks_begins_a_new_lap(lap):
@@ -652,6 +681,18 @@ def test_late_odometry_does_not_shorten_the_look_ahead(lap):
     lap.sensors.pose_now = lambda now: PlanarPose(now, now, raw.x + .087, raw.y, raw.yaw)
     lap.tick()
     assert published(lap) == (0., 0.)
+
+
+def test_roadworks_end_where_the_path_that_is_driven_ends(lap):
+    for tries in range(2):
+        put(lap, "roadworks", ROADWORKS)
+        if tries:
+            lap.try_again(1.2)
+        lap.first_block, end = 1, lap.slalom.finish_m
+        for progress, phase in ((end - .02, "roadworks"), (end + .01, "to_parking")):
+            x, y = from_local(np.array([[progress, 0.]]), *ROADWORKS)[0]
+            lap.roadworks_command((x, y, ROADWORKS[2]), lap.time)
+            assert lap.phase == phase
 
 
 @pytest.mark.parametrize("side", [1, -1])

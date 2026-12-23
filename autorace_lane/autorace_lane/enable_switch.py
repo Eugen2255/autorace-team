@@ -21,6 +21,7 @@ class EnableSwitch:
     def __init__(self, node):
         self.node = node
         self.ended = False
+        self.is_over = False  # the run has come to its own end, enabled is still true
         # In the simulator nobody reports the state of the motors: they are always on.
         waits = node.declare_parameter("wait_for_autopilot", False,
                                        descriptor=ParameterDescriptor(read_only=True)).value
@@ -36,12 +37,13 @@ class EnableSwitch:
             return SetParametersResult(successful=False, reason=(
                 "The autopilot has not reported its state yet" if self.motors_on is None
                 else "Safety is on or the robot is disarmed"))
-        self.ended |= False in values
+        self.ended |= False in values or self.is_over and any(values)
         return SetParametersResult(successful=True)
 
     def take_end(self):
         """Whether the run was ended since the last call, even if it is enabled again."""
         ended, self.ended = self.ended, False
+        self.is_over &= not ended
         return ended
 
     def on_motors(self, msg):

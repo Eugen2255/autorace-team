@@ -19,6 +19,7 @@ CAMERA_MAX_AGE_NS = 400_000_000
 SCAN_MAX_AGE_NS = 400_000_000
 ODOMETRY_MAX_AGE_NS = 300_000_000
 POSE_LEAD_NS = 40_000_000  # a sample may be ahead of its pose by one odometry period
+ODOMETRY_LAG_NS = 2_000_000_000  # stamps that stay old for so long will not recover
 MOTION_SPAN_NS = 100_000_000  # the motion is measured over at least so long
 
 
@@ -162,6 +163,7 @@ class SectionSensors:
         # Pictures and scans that may be newer than the odometry: on the robot it comes late.
         self.pictures = deque(maxlen=24)  # more than CAMERA_MAX_AGE_NS at 30 frames a second
         self.late_scans = deque(maxlen=8)  # stamps and points in base_link
+        self.fresh_odometry_ns = None  # when /odom had a fresh stamp for the last time
         self.track = HeadingOdometry() if self.use_imu_heading else AnchoredOdometry()
 
     def ros_now(self):
@@ -212,6 +214,7 @@ class SectionSensors:
         latest = self.odometry[-1].stamp if self.odometry else None
         if stamp <= 0 or is_late_stamp(stamp, latest, self.ros_now()):
             return
+        self.check_lag(stamp)
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
         if not (math.isfinite(p.x) and math.isfinite(p.y) and usable_orientation(q)):
@@ -234,6 +237,16 @@ class SectionSensors:
         self.odometry.append(pose)
         while self.late_scans and self.place_scan(*self.late_scans[0]):
             self.late_scans.popleft()
+
+    def check_lag(self, stamp):
+        """The runtime keeps its first offset between the clocks: a step of the clock stays."""
+        age, wall = self.ros_now() - stamp, self.steady.now().nanoseconds
+        if age <= ODOMETRY_MAX_AGE_NS or self.fresh_odometry_ns is None:
+            self.fresh_odometry_ns = wall
+        elif wall - self.fresh_odometry_ns >= ODOMETRY_LAG_NS:
+            self.logger.warning(
+                f"/odom comes regularly, but its stamps are {age / 1e9:.2f} s old: "
+                "restart robocar_runtime", throttle_duration_sec=5.0)
 
     def pose_is_due(self, stamp):
         """Whether the odometry has not come to this moment yet: a better pose will follow."""

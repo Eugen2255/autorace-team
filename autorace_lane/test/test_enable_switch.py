@@ -71,3 +71,15 @@ def test_end_of_the_run_is_noticed_even_if_it_is_enabled_again():
 
 def test_without_an_autopilot_the_parameter_works_as_usual():
     assert Controller(enabled=False).enable().successful
+
+
+def test_enabling_after_the_run_has_come_to_its_end_begins_a_new_one():
+    controller = Controller(enabled=True)
+    assert controller.enable().successful
+    assert not controller.switch.take_end()  # in the middle of a run it changes nothing
+    controller.switch.is_over = True
+    assert not controller.switch.take_end()
+    controller.enable()
+    assert controller.switch.take_end()
+    controller.enable()
+    assert not controller.switch.take_end()
