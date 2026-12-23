@@ -297,8 +297,9 @@ class Robot:
 
     STEP = 5 * MS
 
-    def __init__(self, phase_ns, latency_ns=50 * MS):
+    def __init__(self, phase_ns, latency_ns=50 * MS, zero_delay_ns=0):
         self.t, self.phase_ns, self.latency_ns = 0, phase_ns, latency_ns
+        self.zero_delay_ns = zero_delay_ns
         self.calls = []  # (time, function) of the services on their way
         self.mode, self.safety_off = HOLD, True
         self.reported, self.reported_at = None, 0
@@ -345,7 +346,9 @@ class Robot:
     def stop_runtime(self):
         if self.owned and self.runtime_mode == GUIDED:
             self.waits_for_hold = True
-            self.node.on_runtime_output(velocity_message(0., 0., Time().to_msg()))
+            zero = velocity_message(0., 0., Time(nanoseconds=self.t + 10**9).to_msg())
+            self.calls.append((self.t + self.zero_delay_ns,
+                               lambda: self.node.on_runtime_output(zero)))
             self.calls.append((self.t + self.latency_ns, lambda: self.switch(HOLD)))
         self.owned = False
 
@@ -398,6 +401,18 @@ def test_robot_drives_on_after_the_runtime_stopped_by_itself():
     before = robot.driven
     robot.run(2., .1)
     assert robot.driven > before + 5
+
+
+def test_zero_of_the_session_before_does_not_end_the_new_one():
+    for delay_ms in range(0, 1_000, 50):
+        robot = Robot(0, zero_delay_ns=delay_ms * MS)
+        robot.run(2., .1)
+        robot.run(.05, 0.)
+        robot.run(3., .1)
+        attempts, before = robot.node.attempt, robot.driven
+        assert attempts == 2, f"zero {delay_ms} ms late"
+        robot.run(1., .1)
+        assert (robot.node.attempt, robot.driven) == (attempts, before + 20)
 
 
 def test_robot_stays_where_the_operator_stopped_it():

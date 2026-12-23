@@ -123,6 +123,32 @@ def laser_scan(stamp, blind_deg=0):
     return stamped(scan, stamp)
 
 
+@pytest.mark.parametrize("speed, turn", [(.3, 0.), (-.1, 0.), (.3, .8), (0., 0.)])
+def test_pose_is_moved_on_to_the_present(speed, turn):
+    sensors = make_sensors(False)
+    start, late = 10**9, 250_000_000
+
+    def place(seconds):
+        yaw = turn * seconds
+        if not turn:
+            return speed * seconds, 0., yaw
+        return speed / turn * math.sin(yaw), speed / turn * (1 - math.cos(yaw)), yaw
+
+    for number in range(8):
+        sensors.on_odom(odometry(start + number * 40_000_000, *place(number * .04)))
+    now = start + 7 * 40_000_000 + late
+    pose = sensors.pose_now(now)
+    assert (pose.x, pose.y, pose.yaw) == pytest.approx(place((now - start) / 1e9), abs=.004)
+
+
+def test_one_pose_or_a_gap_before_it_tells_no_motion():
+    sensors = make_sensors(False)
+    sensors.on_odom(odometry(10**9, 0., 0., 0.))
+    assert sensors.pose_now(10**9 + 200_000_000) == sensors.odometry[-1]
+    sensors.on_odom(odometry(2 * 10**9, .1, 0., 0.))
+    assert sensors.pose_now(2 * 10**9 + 200_000_000) == sensors.odometry[-1]
+
+
 def test_late_odometry_keeps_the_previous_scan_until_it_is_too_old():
     sensors = sensors_with_a_good_scan()
     sensors.on_scan(laser_scan(NOW - 100 * MS))  # the last pose is 150 ms older

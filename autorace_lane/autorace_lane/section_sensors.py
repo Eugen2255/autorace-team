@@ -19,6 +19,7 @@ CAMERA_MAX_AGE_NS = 400_000_000
 SCAN_MAX_AGE_NS = 400_000_000
 ODOMETRY_MAX_AGE_NS = 300_000_000
 POSE_LEAD_NS = 40_000_000  # a sample may be ahead of its pose by one odometry period
+MOTION_SPAN_NS = 100_000_000  # the motion is measured over at least so long
 
 
 def stamp_ns(stamp):
@@ -237,6 +238,25 @@ class SectionSensors:
     def pose_is_due(self, stamp):
         """Whether the odometry has not come to this moment yet: a better pose will follow."""
         return not self.odometry or stamp - self.odometry[-1].stamp > POSE_LEAD_NS
+
+    def pose_now(self, now):
+        """The last pose moved on by the motion measured before it: /odom comes late."""
+        last = self.odometry[-1]
+        for before in reversed(self.odometry):
+            span = last.stamp - before.stamp
+            if span >= MOTION_SPAN_NS:
+                break
+        else:
+            return last
+        if span > 3 * MOTION_SPAN_NS:
+            return last
+        share = min(max(now - last.stamp, 0), ODOMETRY_MAX_AGE_NS) / span
+        turn = share * math.remainder(last.yaw - before.yaw, math.tau)
+        travel = share * ((last.x - before.x) * math.cos(last.yaw)
+                          + (last.y - before.y) * math.sin(last.yaw))
+        heading = last.yaw + turn / 2
+        return replace(last, x=last.x + travel * math.cos(heading),
+                       y=last.y + travel * math.sin(heading), yaw=last.yaw + turn)
 
     def nearest_pose(self, stamp):
         if self.pose_is_due(stamp):

@@ -45,8 +45,8 @@ POST = np.array([[1.02, -.23], [1.02, -.235]])
 class Gate:
     """A robot at the stop line that gets a frame and a scan every 0.1 s."""
 
-    def __init__(self):
-        self.mission, self.now = GateFinish(GateFinishConfig()), 10**9
+    def __init__(self, mission=None, now=10**9):
+        self.mission, self.now = mission or GateFinish(GateFinishConfig()), now
         self.pose = AT_LINE
         assert self.mission.command(self.pose, self.now) == (0., 0., "waiting_gate")
 
@@ -89,10 +89,27 @@ def test_something_else_in_the_scan_does_not_hold_the_robot_for_good():
     assert gate.see("open", FLAG, .5) == .1  # and it does not turn the robot back
 
 
-def test_flag_that_the_camera_has_seen_go_is_not_awaited_for_good():
+@pytest.mark.parametrize("camera, scan", [(None, FLAG), ("closed", POST)])
+def test_arm_that_one_sensor_still_sees_holds_the_robot(camera, scan):
     gate = Gate()
     gate.see("closed", FLAG, 4.)
-    assert gate.see(None, FLAG, 30.) == pytest.approx(16., abs=.2)
+    assert gate.see(camera, scan, 60.) is None
+
+
+@pytest.mark.parametrize("approach, then, seconds", [
+    ("closed", None, None),  # the arm may be there still, out of the picture
+    ("closed", "open", 1.),
+    (None, None, 12.),
+])
+def test_arm_seen_only_on_the_way_to_the_line_is_not_forgotten(approach, then, seconds):
+    mission, now = GateFinish(GateFinishConfig()), 10**9
+    for x in np.arange(.10, .48, .02):
+        now += 100_000_000
+        mission.observe(None, approach, x, now)
+        assert mission.command((x, 0., 0.), now)[0] > 0
+    gate = Gate(mission, now)
+    waited = gate.see(then, POST, 60.)
+    assert waited is None if seconds is None else waited == pytest.approx(seconds, abs=.2)
 
 
 def test_time_alone_never_sends_the_robot_under_the_arm():
@@ -124,14 +141,6 @@ def test_lowered_flag_never_lets_the_robot_go():
     assert gate.see("closed", POST, 60.) is None  # the flag is below the scan plane
 
 
-def test_lidar_ends_a_false_closed_reading_of_the_camera():
-    gate = Gate()
-    gate.see("closed", FLAG, 4.)
-    assert gate.see("closed", POST, 10.) == pytest.approx(3., abs=.2)
-    # The same false reading does not stop the robot again behind the line.
-    assert gate.see("closed", POST, .5) == .1
-
-
 def test_flag_that_left_the_lane_unseen_opens_the_gate():
     gate = Gate()
     gate.see("closed", POST, 4.)
@@ -158,6 +167,25 @@ def test_arm_lowered_again_stops_the_robot_before_it(position, points, progress,
         mission.observe_arm(points, gate.now)
         speed = mission.command((progress, 0., 0.), gate.now)[0]
     assert (speed == 0., mission.stage == "waiting_gate") == (stops, stops)
+
+
+@pytest.mark.parametrize("before", ["closed", "open"])
+def test_robot_stopped_by_two_false_readings_drives_on(before):
+    gate = Gate()
+    gate.see(before, POST, 4.)
+    assert gate.see("open", POST, 10.) is not None
+    for _ in range(2):
+        gate.now += 100_000_000
+        gate.mission.observe(None, "closed", .55, gate.now)
+        gate.mission.command((.55, 0., 0.), gate.now)
+    assert gate.mission.stage == "waiting_gate"
+    assert gate.see(None, POST, 30.) == pytest.approx(3., abs=.2)
+
+
+def test_arm_seen_by_the_lidar_alone_must_leave_its_scans():
+    gate = Gate()
+    assert gate.see(None, FLAG, 5.) is None
+    assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
 
 
 def test_barrier_does_not_matter_on_the_way_back():

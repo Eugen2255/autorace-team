@@ -69,7 +69,8 @@ CLEAR_TICKS = 20
 # tries once more, by turns on a path that keeps farther from the blocks and on the usual one.
 RETREAT_TICKS = 120
 RETREAT_M, RETREAT_MPS = .18, .06
-WIDE_SLALOM = {"lateral_offset_m": .115, "speed_mps": .07}
+WIDE_SLALOM = {"lateral_offset_m": .115, "speed_mps": .07,
+               "exit_shift_start_m": 1.70, "finish_m": 1.96}  # the last block may stand farther
 LOST_LANE_MPS = .10
 # The runtime of the course drives no faster than this unless its limits are raised.
 RUNTIME_MPS, RUNTIME_RPS = .10, .30
@@ -398,7 +399,7 @@ class LapController(Node):
             self.find_first_block(now)
             return 0., 0., "waiting_first_block"
         x, y, yaw = section_pose(pose, ROADWORKS)
-        if x >= self.roadworks.finish_m:
+        if x >= self.slalom.finish_m:
             self.origin = self.origin_before_blocks or self.origin
             self.origin_before_blocks = None
             self.enter("to_parking")
@@ -528,7 +529,7 @@ class LapController(Node):
         return f"{self.phase}/{detail[self.phase]}" if self.phase in detail else self.phase
 
     def blocked(self, raw, linear, angular):
-        """Whether something stands in the way of the command.
+        """Whether something stands in the way of the command given at the odometry pose raw.
 
         After a while the robot tries to pass with a bare minimum of clearance, or backs out
         of the parking cell. It never does so at the start and before the barrier is behind it.
@@ -613,7 +614,8 @@ class LapController(Node):
                 self.get_logger().error(f"Could not decide: {error}", throttle_duration_sec=2.0)
                 reason = "invalid_observation"
                 self.start.speed = 0.
-            if (linear or angular) and self.blocked(raw, linear, angular):
+            if (linear or angular) and self.blocked(
+                    self.sensors.pose_now(now), linear, angular):
                 linear = angular = 0.
                 reason = "obstacle_in_sweep"
                 self.start.hold(pose[0] - START[0])

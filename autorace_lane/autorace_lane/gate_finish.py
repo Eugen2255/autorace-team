@@ -119,16 +119,15 @@ def final_route(config):
 # How long the way must look free before the robot drives on, seconds.
 MIN_STOP_S = .75
 OPEN_S = .4  # the closed arm was seen, now the flag is up
-LIDAR_FREE_S = 3.  # the lidar saw the flag and it has gone; the camera may be mistaken
+LIDAR_FREE_S = 3.  # the lidar saw the flag and it has gone; the camera does not see it either
 FLAG_GONE_S = 3.  # the closed arm was seen, now no flag is seen at all
 # The judge lifts the arm 3-4 s after the stop. A robot that has never seen it lowered waits
 # until the arm is up for certain: standing here to the end costs the finish as well.
-NEVER_CLOSED_S, NEVER_CLOSED_OPEN_S = 6., 1.
+NEVER_CLOSED_S, SURELY_OPEN_S = 6., 1.
 NOTHING_SEEN_S = 12.
 BLIND_S = 3.  # so long without a picture the camera is considered lost
 LIDAR_DOUBTED_S = 20.
-# The reasons to go against one of the sensors: afterwards it does not stop the robot again.
-LIDAR_FREE = "the lidar no longer sees the arm"
+# The reason to go against the lidar: afterwards it does not stop the robot again.
 LIDAR_DOUBTED = "the camera sees that the arm is up, the lidar sees something else"
 # The arm may come down again. Closer to it than this the robot could not stop before it.
 LAST_STOP_M = .20
@@ -158,6 +157,9 @@ class Run:
         self.last = stamp
         self.count += 1
 
+    def is_recent(self, now):
+        return self.count > 0 and now - self.last < BLIND_S * 1e9
+
     def lasts(self, seconds, now):
         return (self.count >= 3 and self.last - self.first >= seconds * 1e9
                 and now - self.last <= self.MAX_GAP_NS)
@@ -176,6 +178,7 @@ class GateFinish:
         self.line_estimates = deque(maxlen=3)
         self.line_seen = False
         self.closed_seen = self.arm_seen = False  # by the camera and by the lidar
+        self.closed_seen_here = False  # by the camera from the place where the robot stands
         self.stop_progress = config.approach_limit_m
         self.shift = 0.  # correction of the progress by the stop line
         self.lane = LaneAxis(config.lane_search_m)
@@ -200,12 +203,14 @@ class GateFinish:
 
     def observe(self, distance, position, progress, stamp):
         self.observe_line(distance, progress)
-        if not self.watches_the_arm():
+        if self.stage != "approach" and not self.watches_the_arm():
             return
         self.looked_ns = stamp
         if position == "closed":
             self.closed.add(stamp)
-            self.closed_seen |= self.closed.lasts(.1, stamp)
+            if self.closed.lasts(.1, stamp):
+                self.closed_seen = True
+                self.closed_seen_here |= self.stage == "waiting_gate"
             self.opened.clear()
             self.not_closed.clear()
             return
@@ -247,40 +252,41 @@ class GateFinish:
     def way_is_free(self, now):
         """Decide by the camera and the lidar whether the arm is up; return the reason.
 
-        A sensor that has seen the lowered arm must see it gone, or the other one must see the
-        raised flag. While the only sensor that has seen the arm still sees it or is lost, the
-        robot waits without a limit: time alone never sends it under a lowered arm. Every other
-        wait ends. What the lidar sees in the way stops the robot later all the same.
+        While the camera sees the lowered arm, the robot stands. While the lidar sees it, only
+        the raised flag in the camera outweighs that. If neither sees it now but one of them
+        has, the arm must be seen to go: from the same place, for the flag also leaves the
+        picture as the robot drives. These waits have no limit, because time alone never sends
+        the robot under a lowered arm. If nobody has seen the arm, the wait ends.
         """
         waited = (now - self.stopped_ns) / 1e9
         blind = now - max(self.stopped_ns, self.looked_ns or 0) >= BLIND_S * 1e9
-        if waited < MIN_STOP_S:
+        if waited < MIN_STOP_S or self.closed.is_recent(now):
             return None
+        surely_open = self.opened.lasts(SURELY_OPEN_S, now)
         if self.arm.count:
-            up = self.opened.lasts(NEVER_CLOSED_OPEN_S, now) or (
-                self.closed_seen and self.not_closed.lasts(FLAG_GONE_S, now))
-            return LIDAR_DOUBTED if up and waited >= LIDAR_DOUBTED_S else None
+            return LIDAR_DOUBTED if surely_open and waited >= LIDAR_DOUBTED_S else None
         if self.arm_seen and self.free.lasts(LIDAR_FREE_S, now):
-            return LIDAR_FREE
-        if (waited >= NOTHING_SEEN_S and blind and not self.closed_seen
-                and self.free.lasts(LIDAR_FREE_S, now)):
-            return "there is no picture, and the lidar sees no arm"
-        if self.closed.count:
-            return None
-        if self.closed_seen or self.arm_seen:
+            return "the lidar no longer sees the arm"
+        if self.closed_seen_here or self.arm_seen:
             if self.opened.lasts(OPEN_S, now):
                 return "the flag is up"
-            if self.not_closed.lasts(FLAG_GONE_S, now):
+            if self.closed_seen_here and self.not_closed.lasts(FLAG_GONE_S, now):
                 return "the flag has left the lane"
-        elif waited >= NEVER_CLOSED_S and self.opened.lasts(NEVER_CLOSED_OPEN_S, now):
+        elif self.closed_seen:
+            if surely_open:
+                return "the flag is up"
+        elif waited >= NEVER_CLOSED_S and surely_open:
             return "the flag is up, the closed arm was not seen"
-        elif waited >= NOTHING_SEEN_S and self.not_closed.lasts(FLAG_GONE_S, now):
-            return "no arm was seen at all"
+        elif waited >= NOTHING_SEEN_S:
+            if self.not_closed.lasts(FLAG_GONE_S, now):
+                return "no arm was seen at all"
+            if blind and self.free.lasts(LIDAR_FREE_S, now):
+                return "there is no picture, and the lidar sees no arm"
         return None
 
     def arm_came_back(self):
-        camera = self.closed.count >= 2 and self.released_by != LIDAR_FREE
-        return camera or (self.arm.count >= 2 and self.released_by != LIDAR_DOUBTED)
+        return self.closed.count >= 2 or (
+            self.arm.count >= 2 and self.released_by != LIDAR_DOUBTED)
 
     def aligned(self, pose):
         """Pose in the frame of the lane: y = 0 is its middle, the stop line is at stop_line_m."""
@@ -338,5 +344,6 @@ class GateFinish:
         if self.watches_the_arm() and self.arm_came_back():
             self.stage = "waiting_gate"
             self.stopped_ns = now
+            self.closed_seen_here = self.closed.count > 0
             return 0., 0., "waiting_gate"
         return self.route_command((x, y, yaw))

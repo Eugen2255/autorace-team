@@ -19,7 +19,7 @@ from autorace_lane.landmarks import block_centres
 from autorace_lane.lap_node import SPEED, LapController
 from autorace_lane.lap_paths import GATE, PARKING, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
-from autorace_lane.roadworks import RoadworksConfig
+from autorace_lane.roadworks import RoadworksConfig, path_at
 from autorace_lane.section_sensors import PlanarPose
 from autorace_lane.start_brake import StartBrakeConfig
 from block_scan import from_local, lidar_hits
@@ -58,6 +58,7 @@ def lap():
     node.set_parameters = set_parameters
     node.pub, node.status = Mock(), Mock()
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, 0., 0., 0.)])
+    node.sensors.pose_now = lambda now: node.sensors.odometry[-1]
     node.sensors.scan.points = np.empty((0, 2))
     node.sensors.readiness.return_value = node.sensors.picture.return_value = None
     node.sensors.pose_is_due.return_value = False
@@ -335,7 +336,7 @@ def test_red_frame_between_two_ticks_interrupts_the_green(lap):
         stamp = NOW + 33_000_000 * number
         lap.sensors.pictures.append((stamp, color))
         lap.time = stamp + 1_000_000
-        if number % 3:
+        if number % 3 != 2:  # the red one and the next green one come before the same tick
             lap.tick()
         assert lap.start.state == "waiting_green"
     lap.sensors.pictures += [(stamp + 33_000_000, "green")]
@@ -490,7 +491,7 @@ def test_place_by_the_blocks_is_kept_only_if_they_stand_where_they_should(lap, c
     lap.try_again(.6)
     lap.origin = after = PlanarPose(0, 0, .05, 0., 0.)
     lap.first_block = 1
-    x, y = from_local(np.array([[lap.roadworks.finish_m + .01, 0.]]), *ROADWORKS)[0]
+    x, y = from_local(np.array([[lap.slalom.finish_m + .01, 0.]]), *ROADWORKS)[0]
     lap.roadworks_command((x, y, ROADWORKS[2]), lap.time)
     assert lap.phase == "to_parking"
     assert lap.origin == (after if correct else before)
@@ -639,3 +640,25 @@ def test_robot_put_on_the_start_line_askew_follows_the_lane(lap, placed_deg, asi
     place = lap.global_pose(lap.sensors.odometry[-1])
     assert place[1] == pytest.approx(START[1] + y, abs=.01)
     assert place[2] == pytest.approx(yaw, abs=.015)
+
+
+def test_late_odometry_does_not_shorten_the_look_ahead(lap):
+    put(lap, "to_bumps", (1.6, START[1], 0.))
+    raw = lap.sensors.odometry[0]
+    lap.sensors.scan.points = np.array([[raw.x + .34, raw.y]])
+    lap.command = Mock(return_value=(.30, 0., "forwarding"))
+    lap.tick()
+    assert published(lap)[0] > 0
+    lap.sensors.pose_now = lambda now: PlanarPose(now, now, raw.x + .087, raw.y, raw.yaw)
+    lap.tick()
+    assert published(lap) == (0., 0.)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_second_try_stays_beside_a_last_block_that_stands_farther(lap, side):
+    put(lap, "roadworks", ROADWORKS)
+    last_block = lap.roadworks.first_block_m + 2 * lap.roadworks.block_spacing_m
+    lap.try_again(1.2)
+    offset = -side * lap.slalom.lateral_offset_m
+    assert path_at(last_block + .16, side, lap.slalom)[0] == pytest.approx(offset, abs=.001)
+    assert path_at(lap.slalom.finish_m, side, lap.slalom)[0] == pytest.approx(0., abs=.001)

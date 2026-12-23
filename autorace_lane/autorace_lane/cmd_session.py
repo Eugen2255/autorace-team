@@ -195,6 +195,7 @@ class CommandSessionNode(Node):
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.attempt = 0
         self.enable_started_ns = None
+        self.attempt_stamp_ns = 0  # the same moment by the clock of the message stamps
         self.guided_since_ns = None  # when the switch to Guided was accepted, not yet reported
         self.motors_on = None
         self.motors_pub = self.create_publisher(Bool, "~/motors_on", LATCHED)
@@ -242,6 +243,7 @@ class CommandSessionNode(Node):
     def begin_enable(self):
         self.attempt += 1
         attempt, self.enable_started_ns = self.attempt, self.now()
+        self.attempt_stamp_ns = self.get_clock().now().nanoseconds
         self.guided_since_ns = None
         if self.mode_client is None:
             self.request_enable(attempt)
@@ -340,8 +342,11 @@ class CommandSessionNode(Node):
             self.request_enable(self.attempt)
 
     def on_runtime_output(self, msg):
-        # The runtime's last command before its own Hold request is an exact zero.
-        if msg.twist.linear.x == 0. and msg.twist.angular.z == 0.:
+        # The runtime's last command before its own Hold request is an exact zero. One that is
+        # older than this attempt has ended the session before and comes late.
+        stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        if (msg.twist.linear.x == 0. and msg.twist.angular.z == 0.
+                and stamp >= self.attempt_stamp_ns):
             if self.session.on_runtime_stop(self.now()):
                 self.get_logger().warning("The runtime ended the control session by itself; "
                                           "driving on as soon as Hold is reported")
