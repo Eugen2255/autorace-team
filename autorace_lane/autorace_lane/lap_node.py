@@ -1,8 +1,8 @@
 """One command publisher for the continuous AutoRace 2026 course.
 
-enabled:=true begins a new lap from the start line, enabled:=false or the finish ends it.
-Missed stations have fallback decisions. The real robot still waits for a confirmed green
-and an open barrier, and stops if an obstacle blocks the path.
+enabled:=true begins a new lap from the start line, enabled:=false or the finish ends it. By the race rules
+a failed station costs its own points only, so no station holds the robot for good: every
+wait for a camera or lidar reading has a limit and a second-best decision after it.
 """
 
 from collections import deque, namedtuple
@@ -27,18 +27,17 @@ from .enable_switch import EnableSwitch
 from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
 from .guard import velocity_message
 from .landmarks import find_place
-from .lane_axis import LaneAxis, StraightMeasure
+from .lane_axis import LaneAxis
 from .lap_paths import GATE, PARKING, ROADWORKS, START, PathFollower, connections
 from .camera_model import declare_camera
 from .parking import (
     Parking, ParkingConfig, camera_occupied, lidar_occupied, lidar_votes, marker_colors,
 )
 from .roadworks import (
-    RoadworksConfig, first_block_side, fit_slalom, in_the_way, likely_block_side,
-    obstacle_in_sweep, steering, to_local,
+    RoadworksConfig, first_block_side, in_the_way, likely_block_side, obstacle_in_sweep, steering,
+    to_local,
 )
 from .section_sensors import POSE_LEAD_NS, PlanarPose, SectionSensors, stamp_ns
-from .slalom_votes import confirmed_path
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason
 
@@ -50,13 +49,6 @@ SPEED = {
     "to_parking": .16, "parking_lane": .16, "parking_cell": .12,
     "to_gate": .18, "gate_approach": .12, "gate_finish": .17,
 }
-
-# Leave room for the drive to ramp down after the first zero command. The
-# required stationary intervals are 1 s at the patch and 2 s inside the bay.
-BRAKE_HOLD_NS = 1_650_000_000
-PARK_HOLD_S = 2.6
-LAP_STOP_INSIDE_M = .250  # axle at rest, with the long rear overhang inside the patch
-LAP_BRAKING_MPS2 = .17  # below the 0.25 m/s² drive ramp, allowing for command delay
 
 # Share of the error seen in one scan that is corrected at once. The lidar gives ten scans
 # a second, so the place settles within a second and the noise averages out.
@@ -87,7 +79,6 @@ LOST_LANE_MPS = .10
 RUNTIME_MPS, RUNTIME_RPS = .10, .30
 
 START_LANE_SEARCH_M = .12  # the lane is this close to where the last frames have shown it
-BRAKING_ENTRY_M = .16 + 2.38  # distance to the first gate and then to the patch
 
 # A step of the system clock back by less than this (time synchronisation on the robot) only
 # makes the samples look late for a moment. A longer one is a restarted simulator.
@@ -102,18 +93,16 @@ def section_pose(pose, origin):
     return x, y, math.remainder(pose[2] - origin[2], math.tau)
 
 
-def origin_for(raw, place, travel_factor=1.):
+def origin_for(raw, place):
     """Odometry pose of the start line, given the place on the track that belongs to raw."""
     yaw = raw.yaw - (place[2] - START[2])
-    dx, dy = (place[0] - START[0]) / travel_factor, (place[1] - START[1]) / travel_factor
+    dx, dy = place[0] - START[0], place[1] - START[1]
     cosine, sine = math.cos(yaw), math.sin(yaw)
     return PlanarPose(raw.stamp, raw.received, raw.x - (cosine*dx - sine*dy),
                       raw.y - (sine*dx + cosine*dy), yaw)
 
 
 class LapController(Node):
-    require_gate_confirmation = False  # also used by the offline simulation
-
     def __init__(self):
         super().__init__("autorace_lap")
         self.declare_parameter("enabled", False)
@@ -131,9 +120,6 @@ class LapController(Node):
         self.correct_by_blocks = self.declare_parameter(
             "correct_by_blocks", True, descriptor=ParameterDescriptor(read_only=True)
         ).value
-        self.require_gate_confirmation = self.declare_parameter(
-            "require_gate_confirmation", False, descriptor=ParameterDescriptor(read_only=True)
-        ).value
         self.steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.sensors = SectionSensors(self, self.steady, use_imu_heading=use_imu_heading)
         self.bridge = CvBridge()
@@ -143,8 +129,7 @@ class LapController(Node):
             "parking_marker_colors", ["green"], descriptor=ParameterDescriptor(read_only=True)
         ).value)
         self.start_config = StartBrakeConfig(
-            cruise_mps=SPEED["start"], stop_inside_m=LAP_STOP_INSIDE_M,
-            braking_mps2=LAP_BRAKING_MPS2,
+            cruise_mps=SPEED["start"],
             camera_height_m=self.camera.height_m, camera_forward_m=self.camera.forward_m,
             camera_pitch_rad=self.camera.pitch_rad,
             camera_focal_width_ratio=self.camera.focal_width_ratio,
@@ -154,7 +139,7 @@ class LapController(Node):
         self.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
         self.roadworks = RoadworksConfig(speed_mps=SPEED["roadworks"])
         self.parking_config = ParkingConfig(
-            travel_mps=SPEED["parking_lane"], parking_mps=SPEED["parking_cell"], hold_s=PARK_HOLD_S,
+            travel_mps=SPEED["parking_lane"], parking_mps=SPEED["parking_cell"],
         )
         self.gate_config = GateFinishConfig(
             approach_speed_mps=SPEED["gate_approach"], finish_speed_mps=SPEED["gate_finish"],
@@ -182,10 +167,8 @@ class LapController(Node):
         """Forget the last attempt: the next one begins at the start line with a red light."""
         self.start = StartBrake(self.start_config)
         self.start_lane = LaneAxis(START_LANE_SEARCH_M)
-        self.straight = StraightMeasure(START[0], self.paths["bumps"][0, 0])
-        self.travel_factor = 1.
         self.parking = Parking(self.parking_config)
-        self.gate = GateFinish(self.gate_config, require_confirmation=self.require_gate_confirmation)
+        self.gate = GateFinish(self.gate_config)
         self.pid.reset()
         self.phase = "start"
         self.entered_ns = 0
@@ -200,7 +183,6 @@ class LapController(Node):
         self.blocks_reach_m = .25
         self.squeezing, self.obstacle_ticks, self.clear_ticks = False, 0, CLEAR_TICKS
         self.slalom, self.retreat_from = self.roadworks, None
-        self.measured_slalom = False
         self.wide_slalom = replace(self.roadworks, **WIDE_SLALOM)
         self.origin_before_blocks = None
         self.guessed_side = 1
@@ -240,23 +222,17 @@ class LapController(Node):
 
     def global_pose(self, pose, origin=None):
         x, y, yaw = pose.relative_to(origin or self.origin)
-        factor = self.travel_factor if origin is None else 1.  # explicit origin for raw log
-        return factor*x + START[0], factor*y + START[1], yaw
+        return x + START[0], y + START[1], yaw
 
     def survey_points(self, anchor):
         origin = self.origin
         points = to_local(self.sensors.scan.points, origin.x, origin.y, origin.yaw) + START[:2]
-        if self.travel_factor != 1.:
-            # Translate the whole scan by the wheel error at capture time. Scaling
-            # the cloud would change the size and distance of the obstacles too.
-            raw = self.sensors.nearest_pose(self.sensors.scan.stamp) or self.sensors.odometry[-1]
-            points += (self.travel_factor - 1.) * np.asarray(raw.relative_to(origin)[:2])
         return to_local(points, *anchor)
 
     def correct_place(self, raw):
         """Move the estimated place towards the one that fits the roadworks blocks in the scan."""
         scan = self.sensors.scan
-        if (not self.correct_by_blocks and (self.measured_slalom or self.origin_before_blocks is None)
+        if (not self.correct_by_blocks and self.origin_before_blocks is None
                 or scan.stamp == self.last_match):
             return
         self.last_match = scan.stamp
@@ -270,7 +246,7 @@ class LapController(Node):
 
     def move_to(self, raw, place):
         """Take the robot to be at this place on the track."""
-        self.origin = origin_for(raw, place, self.travel_factor)
+        self.origin = origin_for(raw, place)
         x, y, yaw = section_pose(place, self.global_pose(raw, self.first_origin))
         self.status("correction", f"{x:+.2f} m ahead, {y:+.2f} m left, {math.degrees(yaw):+.0f} deg")
 
@@ -342,7 +318,7 @@ class LapController(Node):
             if self.braked_ns is None:
                 self.braked_ns = now
                 self.move_to(self.sensors.odometry[-1], (START[0] + x, START[1] + y, yaw))
-            elif now - self.braked_ns >= BRAKE_HOLD_NS:
+            elif now - self.braked_ns >= 1_300_000_000:
                 self.enter("to_bumps")
         if not velocity:
             return 0., 0., self.start.state
@@ -351,18 +327,6 @@ class LapController(Node):
 
     def bumps_command(self, pose, now, wall, dt):
         x, y, yaw = pose
-        if not self.correct_by_blocks and self.straight is not None:
-            self.observe_lane(self.straight, (0., 0., 0.))
-            if y > .65:
-                zone_error = None
-                if self.start.measured_entry_m is not None:
-                    zone_error = self.start.measured_entry_m - BRAKING_ENTRY_M
-                self.travel_factor = self.straight.factor(zone_error)
-                self.straight = None  # one adjustment per lap, before the zigzag
-                if self.travel_factor != 1.:
-                    self.get_logger().info(f"Wheel travel factor by tapes: {self.travel_factor:.4f}")
-                    pose = self.global_pose(self.sensors.odometry[-1])
-                    x, y, yaw = pose
         # The zigzag ends at y = 1.6, but odometry that measures too little never gets there.
         if x <= .435 and y > 1.2 and abs(abs(yaw)-math.pi) <= .58:
             self.enter("to_roadworks")
@@ -420,31 +384,16 @@ class LapController(Node):
         self.last_scan = scan.stamp
         waited = (now - self.entered_ns) / 1e9
         points = self.survey_points(ROADWORKS)
-        # When the blocks are movable they describe the path, not our location on the map.
-        # Give the scan time to settle if the first face is outside its normal window.
-        direct = first_block_side(points, self.roadworks)
-        fit = None if self.correct_by_blocks else fit_slalom(points, self.roadworks)
-        side, how, path = direct, "", None
-        if fit is not None and (direct == fit[0] or waited >= BLOCK_PATIENCE_S):
-            side, path = fit
-        elif waited >= BLOCK_PATIENCE_S:
+        side, how = None, ""
+        if waited >= BLOCK_PATIENCE_S:
             side, how = likely_block_side(points, self.roadworks), ", judged by all blocks"
         if side is None:
-            side = direct
+            side = first_block_side(points, self.roadworks)
         if side is None:
             self.block_votes.clear()
         else:
-            self.block_votes.append((side, path))
-        measured = confirmed_path(self.block_votes)
-        nominal = len(self.block_votes) == 3 and all(
-            vote == (side, None) for vote in self.block_votes)
-        if measured is not None:
-            self.measured_slalom = True
-            self.slalom = replace(measured, speed_mps=min(measured.speed_mps, self.slalom.speed_mps))
-            self.get_logger().info(
-                f"Slalom by lidar: first block {measured.first_block_m:.3f} m, "
-                f"spacing {measured.block_spacing_m:.3f} m, exit {measured.finish_m:.3f} m")
-        elif not nominal:
+            self.block_votes.append(side)
+        if len(self.block_votes) < 3 or len(set(self.block_votes)) > 1:
             if waited < BLOCK_GUESS_S:
                 return
             # Either no block stands out, and nothing is near the path, or the scans disagree.
@@ -481,20 +430,16 @@ class LapController(Node):
     def try_again(self, progress):
         """After backing up: take the other path, and look at the first block again."""
         self.retreat_from, self.obstacle_ticks = None, 0
-        if self.measured_slalom:
-            # A shifted slalom must not revert to the simulator's path or move the map.
-            self.slalom = replace(self.slalom, speed_mps=min(self.slalom.speed_mps, WIDE_AGAIN_MPS))
-        elif self.slalom is self.roadworks:
+        if self.slalom is self.roadworks:
             self.slalom = self.wide_slalom
             self.wide_slalom = replace(self.wide_slalom, speed_mps=WIDE_AGAIN_MPS)
         else:
             self.slalom = self.roadworks
-        if not self.correct_by_blocks and not self.measured_slalom and self.origin_before_blocks is None:
+        if not self.correct_by_blocks and self.origin_before_blocks is None:
             # The blocks do not tell the place on the track, but the way past them they do.
             self.origin_before_blocks = self.origin
-        if progress < self.slalom.first_block_m:
-            self.guessed_side = self.first_block if self.measured_slalom else -self.first_block
-            self.first_block = None
+        if progress < self.roadworks.first_block_m:
+            self.guessed_side, self.first_block = -self.first_block, None
             self.block_votes.clear()
             self.entered_ns = self.last_time
 
@@ -695,7 +640,7 @@ class LapController(Node):
                 linear = angular = 0.
                 reason = "blind_behind"
             elif (linear or angular) and self.blocked(here, linear, angular):
-                if linear < 0 and self.retreat_from is not None and not in_the_way(
+                if self.retreat_from is not None and not in_the_way(
                         self.points_around(here), linear, 0.):
                     angular = 0.  # beside the corner of a block only the turn is in the way
                 else:

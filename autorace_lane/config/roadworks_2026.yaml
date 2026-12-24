@@ -5,7 +5,6 @@ roadworks:
     speed_mps: 0.075
     max_angular_rps: 0.80
     lateral_offset_m: 0.085
-    middle_offset_scale: 1.0
     first_block_m: 0.420
     block_spacing_m: 0.490
     first_shift_end_m: 0.385

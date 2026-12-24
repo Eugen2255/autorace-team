@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from autorace_lane.roadworks import (
-    PADDED_OUTLINE_M, RoadworksConfig, first_block_side, fit_slalom, in_the_way, is_inside,
-    laser_points, obstacle_in_sweep, path_at, steering, to_local,
+    RoadworksConfig, first_block_side, in_the_way, laser_points, obstacle_in_sweep, path_at,
+    steering,
 )
 
 
@@ -31,49 +31,6 @@ def test_detects_first_block_from_lidar_points(side):
     assert first_block_side(np.vstack((obstacle, other_block)), CONFIG) == side
     assert first_block_side(np.vstack((obstacle, obstacle * [1, -1])), CONFIG) is None
     assert first_block_side(np.vstack((obstacle, np.tile([.40, .01], (3, 1)))), CONFIG) is None
-
-
-def real_blocks(side, offset):
-    """Approximate rectangles from evidence/2026-12-24-real-colours/roadworks.png."""
-    survey = ((.63, .055, .06, .31), (1.13, .065, -.37, -.12), (1.58, .055, .06, .30))
-    blocks = []
-    for centre, half, lower, upper in survey:
-        along = np.linspace(centre - half, centre + half, 21) + offset
-        across = np.linspace(lower, upper, 31) * side
-        blocks.append(np.array([(x, y) for x in along for y in across
-                                if x in (along[0], along[-1]) or y in (across[0], across[-1])]))
-    return blocks
-
-
-@pytest.mark.parametrize("side", [-1, 1])
-@pytest.mark.parametrize("offset", [-.03, 0., .03])
-@pytest.mark.parametrize("visible", [2, 3])
-def test_path_from_near_faces_clears_real_blocks_and_tape(side, offset, visible):
-    blocks = real_blocks(side, offset)
-    faces = np.vstack([b[b[:, 0] == b[:, 0].min()] for b in blocks[:visible]])
-    seen, path = fit_slalom(faces, CONFIG)
-    assert seen == side
-    assert path.first_block_m == pytest.approx(.63 + offset, abs=.015)
-    assert path.speed_mps <= CONFIG.speed_mps
-    assert path.finish_m <= 2.  # start of the turn to parking
-    assert path_at(path.finish_m, seen, path) == pytest.approx((0., 0., 0.))
-    perimeter = np.vstack(blocks)
-    for x in np.arange(0., path.finish_m, .005):
-        y, yaw, curvature = path_at(x, seen, path)
-        assert abs(curvature * path.speed_mps) <= path.max_angular_rps
-        assert not is_inside(to_local(perimeter, x, y, yaw), PADDED_OUTLINE_M).any()
-        for end in (-.213, .066):  # axle to rear and front, plus the half width
-            assert abs(y + end * math.sin(yaw)) + .11025 * abs(math.cos(yaw)) < .31
-
-
-def test_fit_needs_distinct_alternating_faces_and_rejects_clutter():
-    first, second, third = (b[b[:, 0] == b[:, 0].min()] for b in real_blocks(1, 0.))
-    assert fit_slalom(first, CONFIG) is None
-    assert fit_slalom(np.vstack((first, second * [1, -1])), CONFIG) is None
-    assert fit_slalom(np.vstack((first, second, third * [1, -1])), CONFIG) is None
-    assert fit_slalom(np.vstack((first, first * [1, -1], second)), CONFIG) is None
-    assert fit_slalom(np.vstack((first, second, [.575, 0.])), CONFIG) is None
-    assert fit_slalom(np.tile([.57, .15], (10, 1)), CONFIG) is None
 
 
 def test_laser_mount_preserves_translation_and_heading():

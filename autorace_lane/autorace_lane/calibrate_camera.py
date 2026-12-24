@@ -121,9 +121,7 @@ def find_from_above(grey, camera):
         top_view, (ACROSS, ALONG), flags=cv2.CALIB_CB_EXHAUSTIVE | cv2.CALIB_CB_ACCURACY)
     if not found:
         return None
-    # OpenCV may return (N, 2) or (N, 1, 2). The transform needs two channels.
-    grid = cv2.perspectiveTransform(
-        corners.reshape(-1, 1, 2), np.linalg.inv(to_above)).reshape(ALONG, ACROSS, 2)
+    grid = cv2.perspectiveTransform(corners, np.linalg.inv(to_above)).reshape(ALONG, ACROSS, 2)
     if grid[0, :, 1].mean() < grid[-1, :, 1].mean():
         grid = grid[::-1]  # the near row is lower in the picture
     across, along = grid[0, -1] - grid[0, 0], grid[-1, 0] - grid[0, 0]

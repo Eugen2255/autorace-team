@@ -70,23 +70,6 @@ def test_drives_on_soon_after_the_flag_goes_up():
     assert gate.mission.command(AT_LINE, gate.now)[0] > 0
 
 
-def test_real_gate_cannot_open_by_timeout_or_overrule_a_sensor():
-    gate = Gate(GateFinish(GateFinishConfig(), require_confirmation=True))
-    assert gate.see(None, POST, 25.) is None  # a low arm can be invisible
-    assert gate.see("open", FLAG, 25.) is None
-    assert gate.see("both", POST, 25.) is None
-    assert gate.see("open", POST, 2.) is not None
-    assert not gate.mission.doubted
-
-
-@pytest.mark.parametrize("before, points", [("closed", POST), (None, FLAG)])
-def test_real_gate_can_confirm_the_departure_of_a_flag(before, points):
-    gate = Gate(GateFinish(GateFinishConfig(), require_confirmation=True))
-    assert gate.see(before, points, 3.5) is None
-    assert gate.see(None, POST, .5) is None
-    assert gate.see(None, POST, 8.) is not None
-
-
 def test_one_closed_frame_begins_the_confirmation_again():
     gate = Gate()
     gate.see("closed", seconds=2.)

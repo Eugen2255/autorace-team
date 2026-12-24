@@ -13,11 +13,8 @@ from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
 
 from .guard import velocity_message
-from .roadworks import (
-    RoadworksConfig, first_block_side, fit_slalom, obstacle_in_sweep, steering, to_local,
-)
+from .roadworks import RoadworksConfig, first_block_side, obstacle_in_sweep, steering, to_local
 from .section_sensors import SectionSensors
-from .slalom_votes import confirmed_path
 
 
 class RoadworksController(Node):
@@ -61,21 +58,14 @@ class RoadworksController(Node):
             return
         self.last_scan_voted = scan.stamp
         points = to_local(scan.points, origin.x, origin.y, origin.yaw)
-        fit = fit_slalom(points, self.config)
-        side, path = fit or (first_block_side(points, self.config), None)
+        side = first_block_side(points, self.config)
         if side is None:
             self.votes.clear()
             return
-        self.votes.append((side, path))
-        if len(self.votes) < self.votes.maxlen or any(s != side for s, _ in self.votes):
-            return
-        if any(candidate is not None for _, candidate in self.votes):
-            path = confirmed_path(self.votes)
-            if path is None:
-                return
-            self.config = path
-        self.obstacle_side = side
-        self.side_pub.publish(String(data="left" if side == 1 else "right"))
+        self.votes.append(side)
+        if len(self.votes) == self.votes.maxlen and len(set(self.votes)) == 1:
+            self.obstacle_side = side
+            self.side_pub.publish(String(data="left" if side == 1 else "right"))
 
     def command(self):
         pose = self.sensors.odometry[-1]

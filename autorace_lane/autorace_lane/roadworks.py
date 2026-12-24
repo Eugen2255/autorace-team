@@ -1,6 +1,6 @@
 """Calibrated slalom and lidar clearance checks for the AutoRace 2026 roadworks."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import math
 
 import numpy as np
@@ -20,7 +20,6 @@ class RoadworksConfig:
     shift_length_m: float = .368
     exit_shift_start_m: float = 1.504
     finish_m: float = 1.840
-    middle_offset_scale: float = 1.
 
     def __post_init__(self):
         if not all(math.isfinite(value) and value > 0 for value in vars(self).values()):
@@ -55,12 +54,10 @@ def path_at(progress, obstacle_side, config):
     first_switch = config.first_block_m + config.shift_after_block_m
     next_switch = first_switch + config.block_spacing_m
     end = config.shift_length_m
-    # The middle block may leave more room at the centre than the outer two.
-    crossing = 1 + config.middle_offset_scale
     shifts = (
         (1, 0.0, config.first_shift_end_m),
-        (-crossing, first_switch, first_switch + end),
-        (crossing, next_switch, next_switch + end),
+        (-2, first_switch, first_switch + end),
+        (2, next_switch, next_switch + end),
         (-1, config.exit_shift_start_m, config.finish_m),
     )
     lateral = slope = second = 0.0
@@ -125,75 +122,6 @@ def first_block_side(points, config):
     if right >= 6 and left <= right / 4:
         return -1
     return None
-
-
-def _front_face(points, lo, hi, minimum=6):
-    """A single transverse face in a section window, or None if ambiguous.
-
-    Work with the dense row of returns across the block. A few rays also hit its
-    long side and must not shift the estimate of the near face down the track.
-    """
-    x, y = points.T
-    nearby = points[(lo <= x) & (x <= hi) & (abs(y) <= .40)]
-    ordered = nearby[nearby[:, 0].argsort()]
-    faces = []
-    for group in np.split(ordered, np.flatnonzero(np.diff(ordered[:, 0]) > .04) + 1):
-        if len(group) < minimum:
-            continue
-        front = np.median(group[:, 0])
-        face = group[abs(group[:, 0] - front) < .025]
-        if len(face) < minimum:
-            continue
-        side = 1 if np.median(face[:, 1]) > 0 else -1
-        across = side * face[:, 1]
-        if across.min() < .015 or np.ptp(across) < .012 * (minimum - 1):
-            continue
-        faces.append((float(np.median(face[:, 0])), side, float(across.min())))
-    return faces[0] if len(faces) == 1 else None
-
-
-def fit_slalom(points, config):
-    """Estimate a local path at the entry, without moving the map or the next turn.
-
-    The lidar sees the near faces, 4.25 cm before the centres in simulation
-    and 5–6.5 cm on the measured track. Require two alternating faces. The
-    third can be hidden by the first, so it may refine the path but is optional.
-    """
-    first = _front_face(points, .24, .68)
-    if first is None:
-        return None
-    x1, side, edge1 = first
-    second = _front_face(points, x1 + .42, x1 + .56)
-    if second is None or second[1] != -side:
-        return None
-    x2, _, edge2 = second
-    third = _front_face(points, x2 + .41, x2 + .56, minimum=2)
-    if third is not None and third[1] != side:
-        return None
-
-    # The recorded gaps between centres are 50 and 45 cm, against 49 and
-    # 49 cm in Gazebo. When occluded, allow for a shorter second gap.
-    x3 = third[0] if third is not None else x2 + min(.47, config.block_spacing_m)
-    half_depth = .055
-    start, last = x1 + half_depth, x3 + half_depth
-    # Use a common spacing, sharing the disagreement between the middle and
-    # last faces. The axle should be straight as it passes each block.
-    spacing = min(x2 - x1, .5 * (x2 - x1) + .25 * (x3 - x1))
-    gap = min(spacing, x3 - x1 - spacing)
-    if gap < .42 or last > 1.65:
-        return None
-    # The rear corner swings out on the way across. Limit the offset as
-    # well as the speed and use a smaller excursion past the wider opening.
-    outer = min(.10, max(.07, .18 - edge1))
-    middle = min(.10, max(.07, .18 - edge2))
-    exit_start = last + .115
-    return side, replace(
-        config, first_block_m=start, block_spacing_m=spacing,
-        first_shift_end_m=start - .04, shift_after_block_m=.092,
-        shift_length_m=min(.365, gap - .125), lateral_offset_m=outer,
-        middle_offset_scale=middle / outer, speed_mps=min(.08, config.speed_mps),
-        exit_shift_start_m=exit_start, finish_m=min(2., max(config.finish_m, exit_start + .335)),
-    )
 
 
 def likely_block_side(points, config):
