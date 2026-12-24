@@ -179,6 +179,7 @@ class StartBrake:
         self.clear_green()
         self.zone_estimates = deque(maxlen=3)
         self.stop_at_m = None
+        self.zone_edge_m = None  # progress at the near edge of the zone, if the camera saw it
         self.speed = 0.0
 
     def clear_green(self):
@@ -223,6 +224,7 @@ class StartBrake:
             and distance_m <= .38
         ):
             self.stop_at_m = median(self.zone_estimates)
+            self.zone_edge_m = self.stop_at_m - c.stop_inside_m
             self.state = "braking"
 
     def command_speed(self, travel_m, dt_s, ready):

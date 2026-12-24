@@ -36,6 +36,16 @@ lane_detector:
 
 autorace_lap:
   ros__parameters:
+    # Where the robot is put on the start: the wheel axle so far behind the middle of the chequered
+    # line, that is, the nose 11 cm before the line. With the axle on the line, as in the simulator,
+    # the traffic light of the real track is outside the picture. The braking zone corrects an
+    # error of up to 10 cm.
+    start_behind_m: 0.23
+    # The runtime turns no faster than 0.30 rad/s. The robot slows down where it needs more.
+    max_turn_rps: 0.30
+    # All sections but the first straight. There the robot drives at 0.30 m/s if the runtime and
+    # MOT_THR_MAX of the Pixhawk let it.
+    max_speed_mps: 0.10
     # The regulations allow a blue, green or white marker on the occupied cell. The floor of the
     # cells and the walls of the hall are blue, so blue tells nothing. The lidar sees a marker of
     # any colour.
@@ -43,6 +53,8 @@ autorace_lap:
     # The lidar can correct the odometry by the three roadworks blocks, but only if they stand
     # where they do in the simulator. On the track they stand 20 cm farther along the lane
     # (evidence/2026-12-24-real-colours): they would move the robot's place by those 20 cm.
+    # Without it the bends of the lane correct the odometry, and the way past the blocks is made
+    # for the places where the lidar sees them.
     correct_by_blocks: false
 
 # Used with camera_driver:=v4l2_camera. 640 x 480 is the size measured on the robot

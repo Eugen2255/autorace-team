@@ -1,7 +1,7 @@
 import math
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 from geometry_msgs.msg import PointStamped
@@ -16,16 +16,20 @@ from autorace_lane.controller import LanePID, PIDConfig
 from autorace_lane.enable_switch import EnableSwitch
 from autorace_lane.gate_finish import GateFinishConfig
 from autorace_lane.landmarks import block_centres
-from autorace_lane.lap_node import SPEED, LapController
+from autorace_lane.lap_node import SPEED, ZONE_EDGE_X, LapController
 from autorace_lane.lap_paths import GATE, PARKING, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
-from autorace_lane.roadworks import RoadworksConfig, path_at
+from autorace_lane.roadworks import (
+    RoadworksConfig, SeenBlock, SeenSlalom, first_block_side, likely_block_side, path_at,
+    seen_blocks,
+)
 from autorace_lane.section_sensors import PlanarPose
 from autorace_lane.start_brake import StartBrakeConfig
 from block_scan import from_local, lidar_hits
 
 
 NOW = 100_000_000_000
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
 
 @pytest.fixture
@@ -45,6 +49,8 @@ def lap():
     node.last_time = NOW - 50_000_000
     node.new_lap()
     node.origin = node.first_origin = PlanarPose(0, 0, 0., 0., 0.)
+    node.start_place = START
+    node.speed, node.max_turn_rps = dict(SPEED), .80
     node.correct_by_blocks, node.first_block = True, 1
     node.time = NOW
     clock = SimpleNamespace(now=lambda: Time(nanoseconds=node.time))
@@ -349,6 +355,36 @@ def test_robot_moved_by_hand_before_the_green_starts_from_its_new_place(lap):
     assert lap.global_pose(lap.sensors.odometry[0]) == pytest.approx(START)
 
 
+def test_robot_put_behind_its_place_on_the_start_knows_it(lap):
+    lap.start_place = START[0] - .23, *START[1:]
+    lap.observation = Mock(return_value=None)
+    lap.sensors.odometry = [PlanarPose(NOW, NOW, .10, -.05, .08)]
+    lap.tick()
+    assert lap.global_pose(lap.sensors.odometry[0]) == pytest.approx(lap.start_place)
+
+
+@pytest.mark.parametrize("farther", [-.10, 0., .10])
+def test_braking_zone_tells_how_far_along_the_lane_the_robot_is(lap, farther):
+    """The robot stands behind the place where it was meant to be put, or ahead of it."""
+    put(lap, "start", START)
+    del lap.observation
+    lap.start.state = "accelerating"
+    edge = ZONE_EDGE_X - START[0] + farther
+    lap.sensors.picture.side_effect = lambda seen, now: (now, None, lap.sensors.odometry[-1])
+    lap.readable = Mock(return_value=np.zeros((1, 1, 3), np.uint8))
+
+    def distance(image, config):
+        ahead = edge - lap.sensors.odometry[-1].x
+        return ahead if .18 <= ahead <= .45 else None
+
+    with patch("autorace_lane.lap_node.braking_entry_distance", distance):
+        drive(lap, 40., until=lambda: lap.phase == "to_bumps")
+    assert lap.phase == "to_bumps"
+    x = lap.global_pose(lap.sensors.odometry[-1])[0]
+    assert x == pytest.approx(START[0] + lap.sensors.odometry[-1].x - farther, abs=1e-6)
+    assert x == pytest.approx(ZONE_EDGE_X + lap.start_config.stop_inside_m, abs=.03)
+
+
 def test_operator_can_start_without_the_signal_once(lap):
     lap.observation = Mock(return_value=None)
     assert not any(any(command) for command in drive(lap, 1.))
@@ -520,10 +556,105 @@ def test_displaced_blocks_are_judged_together(lap, side, shift):
                    for dy in np.linspace(-.05, .05, 6)]
     points = from_local(np.array(points), *ROADWORKS)
     in_track(lap, points)
-    drive(lap, 2.)
-    assert lap.first_block is None
-    drive(lap, 2.)
+    drive(lap, 1.)
     assert lap.first_block == side
+    assert [b.near_m for b in lap.slalom.blocks] == pytest.approx(
+        [config.first_block_m + shift - .042 + number * config.block_spacing_m
+         for number in range(3)], abs=.01)
+
+
+# The near faces of the blocks on the real track, metres along the section, and their edges at the
+# way past them: in the drive of 24 December 2026 that failed here, and an hour before it.
+REAL_BLOCKS = {
+    "failed": ((.764, -.122, -.32), (1.173, .152, .36), (1.589, -.125, -.30)),
+    "earlier": ((.575, -.06, -.31), (1.065, .12, .37), (1.52, -.06, -.30)),
+}
+
+
+@pytest.mark.parametrize("mirrored", [1, -1])
+@pytest.mark.parametrize("layout", REAL_BLOCKS)
+def test_way_past_the_blocks_where_they_really_stand(lap, layout, mirrored):
+    put(lap, "roadworks", ROADWORKS)
+    lap.first_block, lap.correct_by_blocks, lap.max_turn_rps = None, False, .30
+    blocks = [(near, mirrored * inner, mirrored * outer)
+              for near, inner, outer in REAL_BLOCKS[layout]]
+    outline = [(near + dx, y) for near, inner, outer in blocks for dx in np.linspace(0., .12, 8)
+               for y in np.linspace(inner, outer, 12)]
+    in_track(lap, from_local(np.array([
+        (near, y) for near, inner, outer in blocks for y in np.linspace(inner, outer, 12)
+    ]), *ROADWORKS))
+    body = [(x, y) for x in np.linspace(-.205, .076, 12) for y in (-.11, .11)]
+    nearest, widest = 1., 0.
+
+    def past():
+        nonlocal nearest, widest
+        pose = lap_node.section_pose(lap.global_pose(lap.sensors.odometry[-1]), ROADWORKS)
+        corners = from_local(np.array(body), *pose)
+        gaps = np.linalg.norm(corners[:, None] - np.array(outline)[None], axis=2)
+        nearest, widest = min(nearest, gaps.min()), max(widest, abs(corners[:, 1]).max())
+        return lap.phase == "to_parking"
+
+    commands = drive(lap, 60., until=past)
+    assert lap.phase == "to_parking"
+    assert lap.first_block == -mirrored
+    assert min(linear for linear, _ in commands) >= 0.  # it has not had to back up
+    assert max(abs(angular) for _, angular in commands) <= .30 + 1e-9
+    assert nearest > .010  # between the widest block and the tape there are 8 cm to spare in all
+    assert widest < .245  # the tape
+
+
+def test_lane_puts_the_robot_back_into_its_place_before_the_blocks(lap):
+    """By the roadworks the odometry is centimetres off, more than there is to spare there."""
+    put(lap, "roadworks", ROADWORKS)
+    lap.first_block, lap.lane_map = None, Mock()
+    lap.lane_map.fix.return_value = SimpleNamespace(dx=.10, dy=-.03, dyaw=.04)
+    in_track(lap, np.empty((0, 2)))
+    lap.tick()
+    assert lap.global_pose(lap.sensors.odometry[-1]) == pytest.approx(ROADWORKS)
+    lap.correct_by_blocks = False  # as on the real track
+    drive(lap, .3)
+    x, y, yaw = lap.global_pose(lap.sensors.odometry[-1])  # moved once, not at every tick
+    assert (x, y) == pytest.approx((ROADWORKS[0] + .10, ROADWORKS[1] - .03))
+    assert math.remainder(yaw - ROADWORKS[2], math.tau) == pytest.approx(.04)
+
+
+def test_lane_is_watched_on_the_way_but_not_between_the_blocks(lap):
+    lap.correct_by_blocks, lap.lane_map = False, Mock()
+    lap.lane_map.fix.return_value = None
+    lap.new_middles = Mock(side_effect=lambda: iter([(.35, .01, "pose", True)]))
+    raw = lap.sensors.odometry[0]
+    lap.phase = "bumps"
+    lap.watch_lane(raw, NOW)
+    lap.watch_lane(raw, NOW + 500_000_000)
+    assert lap.lane_map.observe.call_count == 2
+    lap.lane_map.fix.assert_called_once()  # once a second is enough
+    lap.phase = "roadworks"
+    lap.watch_lane(raw, NOW + 2_000_000_000)
+    assert lap.lane_map.observe.call_count == 2
+
+
+def test_way_leaves_more_room_to_the_blocks_at_every_new_attempt():
+    blocks = tuple(SeenBlock(.76 + .4 * k, .12, side) for k, side in enumerate((-1, 1, -1)))
+    way = SeenSlalom(blocks, .10, .75)
+    aside = [abs(gain) for gain, *_ in (way.shifts()[0], way.farther().shifts()[0])]
+    assert aside[1] > aside[0] + .008
+    assert way.farther().farther().farther().farther().share == pytest.approx(1.25)
+
+
+def test_blocks_are_found_in_the_scan_of_the_drive_that_failed():
+    points = np.load(FIXTURES / "real_track" / "roadworks_scan.npy")
+    assert first_block_side(points, RoadworksConfig()) is None
+    assert likely_block_side(points, RoadworksConfig()) == 1  # so the robot went the wrong way
+    blocks = seen_blocks(points)
+    assert [block.side for block in blocks] == [-1, 1, -1]
+    assert [block.near_m for block in blocks] == pytest.approx([.76, 1.17, 1.59], abs=.03)
+
+
+def test_robot_slows_down_where_the_runtime_cannot_turn_fast_enough(lap):
+    lap.max_turn_rps = .30
+    assert lap.within_turn_limit(.10, .60) == pytest.approx((.05, .30))
+    assert lap.within_turn_limit(.10, -.20) == (.10, -.20)
+    assert lap.within_turn_limit(0., -.60) == (0., -.30)
 
 
 @pytest.mark.parametrize("side", [1, -1])

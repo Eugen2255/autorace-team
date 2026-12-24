@@ -1,0 +1,106 @@
+17:38:44.167  AutoRace run log, 2026-12-24, code 92983f2-dirty, ROS humble, domain 83
+17:38:44.240            WARN        v4l2_camera: Image encoding not the same as requested output, performing possibly slow conversion: yuv422_yuy2 => rgb8
+17:38:44.249            WARN        v4l2_camera: Camera calibration file /home/orangepi/.ros/camera_info/global_shutter_camera:_global_s.yaml not found
+17:38:44.290            INFO        robocar_runtime: Runtime r6: control disabled; no startup commands; stop requests Hold=4.
+17:38:44.716            autopilot   mode 4 (Hold), DISARMED
+17:38:44.892            stage       start/waiting_green  | 0.00 m driven
+17:38:44.919            status      disabled
+17:39:34.518            autopilot   mode 4 (Hold), armed
+17:39:51.109            signal      green
+17:39:51.121     +0.00  === Attempt 1 begins, stage start/waiting_green
+17:39:51.124     +0.00  status      waiting_green
+17:39:51.258     +0.14  stage       start/accelerating  | 0.00 m driven
+17:39:51.265     +0.14  status      forwarding (after waiting_green)
+17:39:51.408     +0.29  autopilot   mode 15 (Guided), armed
+17:39:51.467     +0.35  INFO        cmd_session: Control session enabled
+17:40:16.399    +25.28  stage       start/braking  | 2.43 m driven
+17:40:22.691    +31.57  stage       start/stopped  | 3.05 m driven  | correction -0.04 m ahead, -0.14 m left, -3 deg
+17:40:22.699    +31.58  status      stopped (after forwarding)
+17:40:22.705    +31.59  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:40:22.761    +31.64  autopilot   mode 4 (Hold), armed
+17:40:24.040    +32.92  stage       to_bumps  | 3.07 m driven  | correction -0.04 m ahead, -0.14 m left, -3 deg
+17:40:24.089    +32.97  status      forwarding (after stopped)
+17:40:24.192    +33.07  autopilot   mode 15 (Guided), armed
+17:40:24.202    +33.08  INFO        cmd_session: Control session enabled
+17:40:39.657    +48.54  stage       bumps  | 4.45 m driven  | correction -0.22 m ahead, -0.01 m left, -6 deg
+17:41:20.840    +89.72  stage       to_roadworks  | 8.52 m driven  | correction -0.25 m ahead, +0.03 m left, -5 deg
+17:41:25.194    +94.08  stage       roadworks  | 8.76 m driven  | correction -0.24 m ahead, +0.09 m left, -5 deg
+17:41:25.203    +94.09  status      waiting_first_block (after forwarding)
+17:41:25.264    +94.15  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:41:25.281    +94.16  autopilot   mode 4 (Hold), armed
+17:41:25.638    +94.52  first_block right
+17:41:25.691    +94.57  status      forwarding (after waiting_first_block)
+17:41:25.793    +94.68  autopilot   mode 15 (Guided), armed
+17:41:25.799    +94.68  INFO        cmd_session: Control session enabled
+17:41:45.798   +114.68  stage       to_parking  | 10.54 m driven  | correction -0.24 m ahead, +0.09 m left, -5 deg
+17:42:12.788   +141.67  stage       parking/survey_turn  | 12.97 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:12.803   +141.69  status      parking (after forwarding)
+17:42:15.438   +144.32  stage       parking/selecting  | 13.03 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:17.710   +146.59  commands    none from the controller for 1 s
+17:42:17.732   +146.62  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:42:17.737   +146.62  commands    are back
+17:42:17.741   +146.63  autopilot   mode 4 (Hold), armed
+17:42:17.986   +146.87  free_cell   right
+17:42:17.992   +146.88  stage       parking/align_approach  | 13.04 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:18.139   +147.02  autopilot   mode 15 (Guided), armed
+17:42:18.149   +147.03  INFO        cmd_session: Control session enabled
+17:42:21.836   +150.72  stage       parking/approach_cell  | 13.10 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:33.635   +162.52  stage       parking/turn_into_cell  | 14.12 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:39.537   +168.42  stage       parking/entering  | 14.27 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:50.885   +179.77  stage       parking/parked  | 15.21 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:51.190   +180.07  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:42:51.195   +180.08  autopilot   mode 4 (Hold), armed
+17:42:53.188   +182.07  stage       parking/reversing  | 15.23 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:42:53.285   +182.17  autopilot   mode 15 (Guided), armed
+17:42:53.291   +182.18  INFO        cmd_session: Control session enabled
+17:43:02.787   +191.67  stage       parking/align_exit  | 16.07 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:43:08.985   +197.87  stage       parking/returning  | 16.23 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:43:13.986   +202.87  stage       to_gate  | 16.58 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:43:14.100   +202.98  status      forwarding (after parking)
+17:43:44.236   +233.12  barrier     unknown
+17:43:44.399   +233.28  stage       gate/approach  | 19.55 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:43:48.391   +237.28  barrier     closed
+17:43:48.542   +237.43  barrier     both
+17:43:49.744   +238.63  stage       gate/waiting_gate  | 20.06 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:43:50.575   +239.46  status      waiting_gate (after forwarding)
+17:43:50.581   +239.47  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:43:50.588   +239.47  autopilot   mode 4 (Hold), armed
+17:43:53.286   +242.17  barrier     closed
+17:43:53.491   +242.38  barrier     both
+17:43:54.041   +242.93  barrier     closed
+17:43:54.141   +243.03  barrier     both
+17:44:00.241   +249.13  barrier     closed
+17:44:01.293   +250.18  commands    none from the controller for 1 s
+17:44:01.299   +250.18  commands    are back
+17:44:01.737   +250.62  barrier     both
+17:44:01.941   +250.83  barrier     closed
+17:44:02.441   +251.33  barrier     unknown
+17:44:02.543   +251.43  barrier     open
+17:44:02.993   +251.88  barrier     unknown
+17:44:03.791   +252.68  barrier     open
+17:44:04.291   +253.18  barrier     unknown
+17:44:04.886   +253.77  barrier     open
+17:44:05.286   +254.17  barrier     unknown
+17:44:05.492   +254.38  stage       gate/to_finish  | 20.06 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:44:06.334   +255.22  status      forwarding (after waiting_gate)
+17:44:06.372   +255.26  INFO        cmd_session: Control session enabled
+17:44:06.378   +255.26  autopilot   mode 15 (Guided), armed
+17:44:06.436   +255.32  barrier     open
+17:44:06.739   +255.62  barrier     unknown
+17:44:06.840   +255.73  barrier     open
+17:44:39.183   +288.07  stage       finished  | 23.32 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:44:39.200   +288.09  status      finished (after forwarding)
+17:44:39.203   +288.09  === Attempt 1 ended: finished, stage finished, 288.1 s, 23.32 m driven
+17:44:39.207   +288.09      waiting_gate: 1 x, 15.8 s in all
+17:44:39.211   +288.09      stopped: 1 x, 1.4 s in all
+17:44:39.215   +288.09      waiting_first_block: 1 x, 0.5 s in all
+17:44:39.219   +288.09      waiting_green: 1 x, 0.1 s in all
+17:44:39.222   +288.09      last correction: -0.02 m ahead, +0.07 m left, -10 deg
+17:44:39.229   +288.11  WARN        robocar_runtime: Control stopped: explicit zero command; Hold requested, explicit Guided/enable required.
+17:44:39.239            stage       start/waiting_green  | 23.32 m driven  | correction -0.02 m ahead, +0.07 m left, -10 deg
+17:44:39.244            status      disabled (after finished)
+17:44:39.288            autopilot   mode 4 (Hold), DISARMED
+17:44:45.994            WARN        autorace_lap: Wheel odometry jumped to (0.662, 0.158); keeping the fused pose
+17:44:46.803            WARN        autorace_lap: Wheel odometry jumped to (1.104, -0.080); keeping the fused pose
+17:44:53.417            WARN        autorace_lap: Wheel odometry jumped to (1.129, -0.121); keeping the fused pose
+17:44:53.929            WARN        autorace_lap: Wheel odometry jumped to (0.890, 0.019); keeping the fused pose  (and 4 more like this)
