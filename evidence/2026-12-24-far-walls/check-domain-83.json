@@ -1,0 +1,68 @@
+{
+  "pass": true,
+  "domain": "83",
+  "clock": "system",
+  "sensors": {
+    "/camera/image_raw": {
+      "pass": true,
+      "messages": 900,
+      "rate_hz": 30.0,
+      "invalid": 0,
+      "out_of_order": 0,
+      "stale": 0,
+      "future": 0,
+      "latest_age_ms": 33.91,
+      "frame": "camera",
+      "size": [
+        640,
+        480
+      ],
+      "encoding": "rgb8"
+    },
+    "/scan": {
+      "pass": true,
+      "messages": 297,
+      "rate_hz": 9.9,
+      "invalid": 0,
+      "out_of_order": 0,
+      "stale": 0,
+      "future": 0,
+      "latest_age_ms": 24.16,
+      "frame": "laser_frame",
+      "rays": 506,
+      "range_bounds_m": [
+        0.019999999552965164,
+        25.0
+      ],
+      "blind_rays": 92,
+      "widest_blind_arc_deg": 10.8,
+      "blind_ahead_deg": 7.1,
+      "blind_behind_deg": 4.3
+    },
+    "/odom": {
+      "pass": true,
+      "messages": 295,
+      "rate_hz": 9.83,
+      "invalid": 0,
+      "out_of_order": 0,
+      "stale": 0,
+      "future": 0,
+      "latest_age_ms": 63.93,
+      "frame": "odom",
+      "child_frame": "base_footprint"
+    }
+  },
+  "lidar_tf": {
+    "pass": 1,
+    "target_frame": "base_link",
+    "source_frame": "laser_frame"
+  },
+  "command_path": {
+    "pass": true,
+    "publishers": [],
+    "twist_stamped_subscribers": [
+      "/robocar_runtime"
+    ]
+  },
+  "command_publishers": []
+}

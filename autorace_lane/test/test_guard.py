@@ -100,12 +100,14 @@ def test_scan_stamped_ahead_of_the_clock_stops_at_once_and_hides_nothing(drive):
     assert drive.result() == "obstacle"
 
 
-@pytest.mark.parametrize("distance", [math.nan, 0.])
-def test_blind_scan_stops_the_robot(drive, distance):
+@pytest.mark.parametrize("distance, reason", [
+    (math.nan, "invalid_front_scan"), (0., "obstacle"),  # 0: closer than the lidar can measure
+])
+def test_blind_scan_stops_the_robot(drive, distance, reason):
     drive.wait(50)
     drive.scan(distance)
     drive.ask()
-    assert drive.result() == "invalid_front_scan"
+    assert drive.result() == reason
 
 
 def test_command_is_not_repeated_for_long(drive):

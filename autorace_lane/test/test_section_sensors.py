@@ -225,16 +225,26 @@ def test_restarted_odometry_is_noticed_by_its_heading_too():
     sensors.logger.warning.assert_called_once()
 
 
+def test_far_walls_do_not_stop_the_robot():
+    sensors = sensors_with_a_good_scan()
+    scan = laser_scan(NOW - 100 * MS, blind_deg=20)  # as in the hall: a gap ahead,
+    scan.ranges = [r if i % 3 else math.nan for i, r in enumerate(scan.ranges)]  # a third is lost
+    sensors.on_scan(scan)
+    sensors.on_odom(odometry(NOW - 100 * MS, 0., 0., 0.))
+    assert sensors.scan.stamp == NOW - 100 * MS
+    assert sensors.readiness(NOW, NOW) is None
+
+
 def test_blind_scan_stops_the_robot_at_once():
     sensors = sensors_with_a_good_scan()
     sensors.on_odom(odometry(NOW - 110 * MS, 0., 0., 0.))
-    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=40))
+    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=100))
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
 
 
 def test_blind_scan_stops_the_robot_before_its_pose_is_known():
     sensors = sensors_with_a_good_scan()
-    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=40))
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=100))
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
 
 
@@ -242,7 +252,7 @@ def test_blind_scan_stops_the_robot_before_its_pose_is_known():
 def test_gap_that_is_not_ahead_does_not_stop_the_robot(towards, sees_behind):
     sensors = sensors_with_a_good_scan()
     assert sensors.shows_the_way(-.06, 0.)
-    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=23, towards_deg=towards))
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=100, towards_deg=towards))
     sensors.on_odom(odometry(NOW - 20 * MS, 0., 0., 0.))  # until now the scan had no pose
     assert sensors.scan.stamp == NOW - 20 * MS
     assert sensors.readiness(NOW, NOW) is None
@@ -261,7 +271,7 @@ def test_late_scan_does_not_replace_a_newer_one():
     assert sensors.scan.stamp == NOW - 100 * MS
     # A blind scan stays in force too, whatever comes or waits for its pose.
     sensors.on_scan(laser_scan(NOW - 40 * MS))
-    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=40))
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=100))
     sensors.on_scan(laser_scan(NOW - 50 * MS))
     sensors.on_odom(odometry(NOW - 20 * MS, 0., 0., 0.))
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
@@ -278,7 +288,7 @@ def test_scan_from_the_future_stops_the_robot_until_the_next_one():
 def test_scan_that_does_not_cover_a_sector_is_blind_there():
     sensors = sensors_with_a_good_scan()
     scan = laser_scan(NOW - 230 * MS)
-    scan.angle_min, scan.ranges = math.radians(15), [2.] * 331  # 15 to 345 degrees
+    scan.angle_min, scan.ranges = math.radians(50), [2.] * 261  # 50 to 310 degrees
     sensors.on_scan(scan)
     assert sensors.readiness(NOW, NOW) == "scan_unavailable"
 

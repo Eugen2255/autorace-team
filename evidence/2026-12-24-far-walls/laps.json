@@ -1,0 +1,51 @@
+{
+  "hall": "2026-12-24-floor-drive/data/compass-off.npz, the first 9 s",
+  "scans_of_the_second_lap": {
+    "rays_with_an_echo": [
+      0.67,
+      0.86
+    ],
+    "widest_gap_ahead_deg": 20,
+    "gap_ahead_wider_than_10_deg": 0.3
+  },
+  "laps": [
+    {
+      "code": "a02114b",
+      "hall_turn_deg": 0,
+      "first_block": "left",
+      "occupied_cell": "right",
+      "result": "did not start: scan_unavailable"
+    },
+    {
+      "code": "new rule",
+      "hall_turn_deg": 0,
+      "first_block": "left",
+      "occupied_cell": "right",
+      "result": "finished",
+      "time_s": 183.585,
+      "min_lane_clearance_m": 0.048,
+      "min_obstacle_clearance_m": 0.062,
+      "touches": 0,
+      "strict_check": "refused: the wheels stood still 0.20 to 0.25 s after the braking stop"
+    },
+    {
+      "code": "new rule",
+      "hall_turn_deg": 90,
+      "first_block": "right",
+      "occupied_cell": "left",
+      "result": "finished",
+      "time_s": 176.942,
+      "min_lane_clearance_m": 0.0471,
+      "min_obstacle_clearance_m": 0.062,
+      "touches": 0,
+      "strict_check": "passed"
+    },
+    {
+      "code": "new rule",
+      "covered_ahead_deg": 100,
+      "first_block": "left",
+      "occupied_cell": "right",
+      "result": "did not start: scan_unavailable"
+    }
+  ]
+}

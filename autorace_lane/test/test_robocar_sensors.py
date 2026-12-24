@@ -63,9 +63,9 @@ def test_lidar_distinguishes_no_hits_from_invalid_readings():
 
 
 @pytest.mark.parametrize("towards, width, no_return, passes", [
-    (0, 12, math.inf, True), (0, 12, math.nan, False),  # Gazebo and RPLIDAR; the STL-19P driver
-    (180, 12, math.nan, False),  # the robot has to back out of the parking cell
-    (-115, 23, math.nan, True),  # measured on the robot
+    (0, 100, math.inf, True), (0, 100, math.nan, False),  # Gazebo and RPLIDAR; STL-19P, covered
+    (180, 100, math.nan, False),  # the robot has to back out of the parking cell
+    (0, 20, math.nan, True), (-115, 23, math.nan, True),  # far walls, measured on the robot
 ])
 def test_lidar_check_refuses_what_the_controller_refuses(towards, width, no_return, passes):
     msg = scan_with_gap(towards, width, no_return=no_return)
@@ -76,20 +76,20 @@ def test_lidar_check_refuses_what_the_controller_refuses(towards, width, no_retu
 
 
 def test_gaps_are_not_judged_until_the_place_of_the_lidar_is_known():
-    valid, details = scan(scan_with_gap(0, 12), None)
+    valid, details = scan(scan_with_gap(0, 100), None)
     assert valid
     assert "blind_ahead_deg" not in details
 
 
 def test_report_gives_the_widest_gaps_of_the_whole_check():
     check = SensorCheck(SCAN_MAX_AGE_NS)
-    for number, width in enumerate((3, 12, 0), start=10):
+    for number, width in enumerate((3, 100, 0), start=10):
         msg = scan_with_gap(0, width)
         msg.header.frame_id, msg.header.stamp.sec = "laser_frame", number
         check.receive(msg, lambda msg: scan(msg, math.pi), number * 1000 * MS + MS)
     summary = check.summary(12_000 * MS + 2 * MS)
     assert summary["invalid"] == 1
-    assert summary["blind_ahead_deg"] == pytest.approx(12, abs=.6)
+    assert summary["blind_ahead_deg"] == pytest.approx(100, abs=.6)
     assert summary["blind_behind_deg"] == 0
 
 

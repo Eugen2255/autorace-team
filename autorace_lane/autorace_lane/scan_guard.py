@@ -6,14 +6,16 @@ import math
 import numpy as np
 
 
-# A wider run of rays without a usable range (NaN or outside the sensor limits)
-# could hide an obstacle, so such a scan cannot clear the robot's path.
-MAX_BLIND_ARC_RAD = math.radians(10.01)  # 10 degrees and the rounding
-# The lap controller judges the gaps this far to each side of the direction of travel, seen from
-# the lidar. The nose sweeps nothing beyond 50 degrees, and the blocks, the parking cells and the
-# arm of the barrier are looked for within it too. A gap at the side does not stop the robot. In
-# a turn the tail swings out there, up to 20 cm from the lidar. Even a gap of 23 degrees, the
-# widest one measured on the robot, hides 8 cm there, and the narrowest block is 8.5 cm wide.
+# Where no echo comes back, the lidar of the robot gives no range (NaN). Far walls, windows and open
+# doors do that, and it is no danger by itself: near things do answer. Measured on the robot on
+# 24 December 2026: no near thing had a hole wider than 6 degrees, not even a hand 4 cm from the
+# lidar. The gaps towards the far walls of the hall were up to 20 degrees wide, and a third of all
+# rays was missing. Only a much greater loss tells that the lidar is covered or broken.
+MAX_BLIND_ARC_RAD = math.radians(90)
+MIN_USABLE_SHARE = .25
+# The gaps are judged this far to each side of the direction of travel, seen from the lidar. The
+# nose sweeps nothing beyond 50 degrees, and the blocks, the parking cells and the arm of the
+# barrier are looked for within it too. A gap at the side does not stop the robot.
 TRAVEL_HALF_ANGLE_RAD = math.radians(60)
 
 
@@ -52,8 +54,8 @@ def blind_ahead_and_behind(scan, laser_yaw_rad):
 def forward_range(scan, laser_yaw_rad, half_angle_rad):
     """Measure the shortest range from the laser in the robot's forward sector.
 
-    Return None when no ray in the sector is usable or a blind arc is wider than
-    MAX_BLIND_ARC_RAD, because the sector cannot then be shown to be clear.
+    It is infinite if no ray of the sector met anything and zero if something is closer than the
+    lidar can measure. Return None for a scan that is faulty or blind in the direction of travel.
     """
     if not (
         math.isfinite(scan.angle_min) and math.isfinite(scan.angle_increment)
@@ -62,20 +64,20 @@ def forward_range(scan, laser_yaw_rad, half_angle_rad):
     ):
         return None
 
-    nearest = None
+    nearest = math.inf
     usable = []  # bearings
     for index, distance in enumerate(scan.ranges):
         bearing = scan.angle_min + index * scan.angle_increment + laser_yaw_rad
         bearing = math.remainder(bearing, math.tau)
         ahead = abs(bearing) <= half_angle_rad
-        if ahead and distance == -math.inf:
+        if ahead and distance < scan.range_min:
             return 0.0
         if distance == math.inf or scan.range_min <= distance <= scan.range_max:
             usable.append(bearing)
             if ahead:
-                nearest = distance if nearest is None else min(nearest, distance)
-    if nearest is None or widest_blind_arc(
-            usable, scan.angle_increment, half_angle_rad) > MAX_BLIND_ARC_RAD:
+                nearest = min(nearest, distance)
+    judged_rad = max(half_angle_rad, TRAVEL_HALF_ANGLE_RAD)
+    if widest_blind_arc(usable, scan.angle_increment, judged_rad) > MAX_BLIND_ARC_RAD:
         return None
     return nearest
 

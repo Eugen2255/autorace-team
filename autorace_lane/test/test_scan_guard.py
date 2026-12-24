@@ -19,22 +19,20 @@ def test_reversed_mount_uses_front_rays_across_both_scan_edges():
     assert forward_range(scan, 0.0, math.radians(25)) == pytest.approx(0.09)
 
 
-@pytest.mark.parametrize(
-    "distance, expected",
-    [(math.inf, math.inf), (-math.inf, 0.0), (math.nan, None), (0.02, None), (13.0, None)],
-)
-def test_front_range_uses_usable_measurements(distance, expected):
-    scan = LaserScan(
-        angle_min=0.0, angle_increment=math.pi / 2,
-        range_min=0.05, range_max=12.0, ranges=[distance, 0.10],
-    )
+@pytest.mark.parametrize("distance, expected", [
+    (math.inf, math.inf), (math.nan, math.inf), (13.0, math.inf),  # nothing near came back
+    (-math.inf, 0.0), (0.0, 0.0), (0.02, 0.0),  # closer than the lidar can measure
+    (0.30, pytest.approx(0.30)),
+])
+def test_front_range_tells_far_from_too_near(distance, expected):
+    scan, _ = front_scan(distance)
     assert forward_range(scan, 0.0, math.radians(25)) == expected
 
 
-def front_scan(front_range, laser_yaw=0.0, rays=720):
+def front_scan(front_range, rays=720):
     increment = 2 * math.pi / rays
     front = [
-        abs(math.remainder(-math.pi + i * increment + laser_yaw, math.tau)) <= math.radians(25)
+        abs(math.remainder(-math.pi + i * increment, math.tau)) <= math.radians(25)
         for i in range(rays)
     ]
     scan = LaserScan(
@@ -44,10 +42,11 @@ def front_scan(front_range, laser_yaw=0.0, rays=720):
     return scan, [i for i, in_front in enumerate(front) if in_front]
 
 
-def test_blind_front_sector_cannot_clear_the_path():
-    scan, front = front_scan(math.nan)
-    scan.ranges[front[0]] = math.inf  # one usable ray among unmeasured ones
-    assert forward_range(scan, 0.0, math.radians(25)) is None
+@pytest.mark.parametrize("laser_yaw", [0., math.pi])  # the seam of the ray array: behind, ahead
+@pytest.mark.parametrize("width, expected", [(20, 2.), (80, math.inf), (100, None)])
+def test_far_walls_do_not_close_the_way_but_a_covered_lidar_does(width, expected, laser_yaw):
+    scan = scan_with_gap(0, width, laser_yaw)
+    assert forward_range(scan, laser_yaw, math.radians(25)) == expected
 
 
 def test_isolated_invalid_rays_still_measure_the_front():
@@ -59,19 +58,10 @@ def test_isolated_invalid_rays_still_measure_the_front():
 
 def test_sector_that_the_scan_does_not_cover_is_not_clear():
     step = math.radians(1.)
-    scan = LaserScan(angle_min=15 * step, angle_increment=step, range_min=0.05, range_max=12.0,
-                     ranges=[math.inf] * 331)
+    scan = LaserScan(angle_min=50 * step, angle_increment=step, range_min=0.05, range_max=12.0,
+                     ranges=[math.inf] * 261)
     assert forward_range(scan, 0.0, math.radians(25)) is None
     assert forward_range(scan, math.pi, math.radians(25)) == math.inf
-
-
-def test_blind_run_across_the_scan_seam_is_measured_whole():
-    # The reversed mount puts the robot's front at both ends of the ray array.
-    scan, front = front_scan(0.30, laser_yaw=math.pi)
-    for i in front:
-        if abs(math.remainder(-math.pi + i * scan.angle_increment, math.tau)) > math.radians(172):
-            scan.ranges[i] = math.nan  # 16 deg blind run split by the array seam
-    assert forward_range(scan, math.pi, math.radians(25)) is None
 
 
 @pytest.mark.parametrize("towards, width, ahead, behind", [

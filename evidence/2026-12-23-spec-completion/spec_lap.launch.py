@@ -7,6 +7,7 @@ With runtime:=true the commands go autorace_lap -> cmd_session -> robocar_runtim
 for the Pixhawk -> Gazebo, as on the robot. robocar_runtime and ardupilot_msgs must be sourced.
 The heading always comes from the odometry, which can be spoiled: scale:=0.02 turn:=0.005 drift:=4.
 gap:=23 blinds the lidar over so many degrees, by default as on the robot, at gap_at:=-115.
+hall:=/path/compass-off.npz puts the hall recorded by the robot around the track, turned by hall_turn.
 settings:=FILE is a file like robocar_real.yaml: tell the nodes of another camera than the real one.
 """
 
@@ -35,7 +36,8 @@ def generate_launch_description():
     errors = ("scale", "turn", "drift")
     command = PythonExpression(["'/cmd_vel_request' if '", runtime, "' == 'true' else '/cmd_vel'"])
     has_gap = PythonExpression(["float('", LaunchConfiguration("gap"), "') > 0"])
-    scan = PythonExpression(["'/scan_with_gap' if ", has_gap, " else '/scan'"])
+    has_hall = PythonExpression(["'", LaunchConfiguration("hall"), "' != ''"])
+    scan = PythonExpression(["'/scan_with_gap' if ", has_gap, " or ", has_hall, " else '/scan'"])
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value="autorace_2026.sdf"),
         DeclareLaunchArgument("runtime", default_value="true", choices=["true", "false"]),
@@ -43,6 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument("log", default_value="/tmp/spec-lap"),
         *(DeclareLaunchArgument(name, default_value="0") for name in (*errors, "gap")),
         DeclareLaunchArgument("gap_at", default_value="-115"),
+        DeclareLaunchArgument("hall", default_value=""),
+        DeclareLaunchArgument("hall_turn", default_value="0"),
         DeclareLaunchArgument("settings", default_value=detector),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -62,6 +66,10 @@ def generate_launch_description():
         ExecuteProcess(output="screen", condition=IfCondition(has_gap), cmd=[
             "python3", str(HERE / "gap_in_scan.py"), ["--gap=", LaunchConfiguration("gap")],
             ["--towards=", LaunchConfiguration("gap_at")]]),
+        ExecuteProcess(output="screen", condition=IfCondition(has_hall), cmd=[
+            "python3", str(HERE.parent / "2026-12-24-far-walls" / "hall_in_scan.py"),
+            ["--hall=", LaunchConfiguration("hall")],
+            ["--turn=", LaunchConfiguration("hall_turn")]]),
         GroupAction([
             SetRemap(src="/scan", dst=scan),
             SetRemap(src="/cmd_vel", dst=command),

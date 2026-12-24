@@ -40,18 +40,19 @@ def test_laser_mount_preserves_translation_and_heading():
     )
     hits = laser_points(scan, -.13, 0., math.pi)
     assert hits == pytest.approx(np.array([[.40, 0.], [-1.13, 0.]]))
-    scan.ranges[0] = -math.inf
-    assert laser_points(scan, -.13, 0., math.pi) is None
+    for too_near in (-math.inf, 0., .01):  # something touches the lidar
+        scan.ranges[0] = too_near
+        assert laser_points(scan, -.13, 0., math.pi) is None
 
 
 def test_scan_with_too_few_usable_rays_is_faulty():
     rays = 720
     scan = SimpleNamespace(
         angle_min=-math.pi, angle_increment=2 * math.pi / rays, range_min=.05, range_max=12.,
-        ranges=[math.nan if i % 4 == 0 else math.inf for i in range(rays)],
+        ranges=[math.inf if i % 4 == 0 else math.nan for i in range(rays)],
     )
     assert laser_points(scan, 0., 0., 0.).shape == (0, 2)
-    scan.ranges[1] = math.nan
+    scan.ranges[0] = math.nan
     assert laser_points(scan, 0., 0., 0.) is None
 
 

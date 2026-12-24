@@ -2,19 +2,20 @@
 # each node's own profile, so values here win.
 
 # One camera model for the lane detector and the full-lap controller.
-# These are the 2026 simulator's values: replace them with the five lines that
+# Measured on the robot on 24 December 2026: evidence/2026-12-24-camera-calibration. If the camera
+# is moved or tilted, measure again and replace the five lines with those that
 #   ros2 run autorace_lane calibrate_camera
-# prints for the real camera. Without it, measure them:
+# prints:
 #   camera_height_m, camera_forward_m, camera_lateral_m, camera_pitch_rad: optical
 #   centre above the road, ahead of and left of base_link, and downward tilt
 #   camera_focal_width_ratio = fx / image width, from a calibrated camera_info (K[0])
 /**:
   ros__parameters:
-    camera_height_m: 0.103
-    camera_forward_m: 0.065
-    camera_lateral_m: -0.00567
-    camera_pitch_rad: 0.20
-    camera_focal_width_ratio: 0.318535
+    camera_height_m: 0.0914
+    camera_forward_m: 0.0619
+    camera_lateral_m: -0.0033
+    camera_pitch_rad: 0.1774
+    camera_focal_width_ratio: 0.3776
 
 # Colours of the tapes in OpenCV HSV: hue 0-179, saturation 0-255, brightness 0-255. These are
 # the simulator's limits. Check them and the other colours on the track, after the calibration:

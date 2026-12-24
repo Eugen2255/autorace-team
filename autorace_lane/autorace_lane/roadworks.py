@@ -5,6 +5,8 @@ import math
 
 import numpy as np
 
+from .scan_guard import MIN_USABLE_SHARE
+
 
 @dataclass(frozen=True)
 class RoadworksConfig:
@@ -99,7 +101,8 @@ def laser_points(scan, x, y, yaw):
     hits = (ranges >= scan.range_min) & (ranges <= scan.range_max)
     usable = hits | np.isposinf(ranges)
     angles = scan.angle_min + scan.angle_increment * np.arange(len(ranges)) + yaw
-    if not len(ranges) or np.isneginf(ranges).any() or usable.mean() < .75:
+    if (not len(ranges) or (ranges < scan.range_min).any()
+            or usable.mean() < MIN_USABLE_SHARE):
         return None
     return np.column_stack((x + ranges[hits] * np.cos(angles[hits]),
                             y + ranges[hits] * np.sin(angles[hits])))
