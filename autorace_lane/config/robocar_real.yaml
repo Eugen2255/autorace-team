@@ -44,6 +44,9 @@ autorace_lap:
     # where they do in the simulator. On the track they stand 20 cm farther along the lane
     # (evidence/2026-12-24-real-colours): they would move the robot's place by those 20 cm.
     correct_by_blocks: false
+    # The horizontal bar itself can lie below the lidar. A timeout and an
+    # empty scan alone are not evidence that a never-seen gate has opened.
+    require_gate_confirmation: true
 
 # Used with camera_driver:=v4l2_camera. 640 x 480 is the size measured on the robot
 # (about 30 Hz on 22 December 2026) and the size recognition was tuned on in the simulator.

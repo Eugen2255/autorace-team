@@ -44,9 +44,19 @@ def camera(msg):
 def lidar_yaw(tf, frame):
     """Return the turn of the lidar on the robot, or None while the transform has not come."""
     try:
-        return yaw_of(tf.lookup_transform("base_link", frame, Time()).transform.rotation)
+        rotation = tf.lookup_transform("base_link", frame, Time()).transform.rotation
+        return yaw_of(rotation) if usable_orientation(rotation) else None
     except TransformException:
         return None
+
+
+def lidar_mount(tf, frame, forward):
+    """Check the reported TF against the team's forward-facing STL-19P when requested."""
+    yaw = lidar_yaw(tf, frame) if frame else None
+    valid = yaw is not None and (not forward or abs(yaw) <= math.radians(5))
+    return {"pass": valid, "target_frame": "base_link", "source_frame": frame,
+            "yaw_deg": None if yaw is None else round(math.degrees(yaw), 2),
+            "forward_required": forward}
 
 
 def scan(msg, yaw):
@@ -147,6 +157,8 @@ def main():
                         help="The real robocar publishes /ap/imu/experimental/data")
     parser.add_argument("--odom-heading", action="store_true",
                         help="Use odometry only, matching use_imu_heading:=false")
+    parser.add_argument("--forward-lidar", action="store_true",
+                        help="Require base_link to laser TF yaw within 5 degrees of zero (STL-19P)")
     parser.add_argument("--use-sim-time", action="store_true", help="Read the ROS clock from /clock")
     args = parser.parse_args()
     if not math.isfinite(args.seconds) or args.seconds <= 0:
@@ -186,18 +198,18 @@ def main():
         now_ns = node.get_clock().now().nanoseconds
         observed = {topic: check.summary(now_ns) for topic, check in checks.items()}
         scan_frame = observed["/scan"].get("frame")
-        tf_ok = bool(scan_frame) and tf.can_transform("base_link", scan_frame, Time())
+        mount = lidar_mount(tf, scan_frame, args.forward_lidar)
         if not args.use_sim_time and scan_frame != RUNTIME_SCAN_FRAME:
             observed["/scan"].update({"pass": False, "expected_frame": RUNTIME_SCAN_FRAME})
         command = command_path(node.get_publishers_info_by_topic(COMMAND_TOPIC),
                                node.get_subscriptions_info_by_topic(COMMAND_TOPIC))
-        ready = all(info["pass"] for info in observed.values()) and tf_ok and command["pass"]
+        ready = all(info["pass"] for info in observed.values()) and mount["pass"] and command["pass"]
         report = {
             "pass": ready,
             "domain": domain,
             "clock": "simulation" if args.use_sim_time else "system",
             "sensors": observed,
-            "lidar_tf": {"pass": tf_ok, "target_frame": "base_link", "source_frame": scan_frame},
+            "lidar_tf": mount,
             "command_path": command,
             "command_publishers": command["publishers"],
         }

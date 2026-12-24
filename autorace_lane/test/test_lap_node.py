@@ -21,6 +21,7 @@ from autorace_lane.lap_paths import GATE, PARKING, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
 from autorace_lane.roadworks import RoadworksConfig, path_at
 from autorace_lane.section_sensors import PlanarPose
+from autorace_lane.slalom_votes import confirmed_path
 from autorace_lane.start_brake import StartBrakeConfig
 from block_scan import from_local, lidar_hits
 
@@ -184,6 +185,41 @@ def test_correction_can_be_switched_off(lost):
     lost.correct_by_blocks = False
     lost.correct_place(lost.sensors.odometry[0])
     assert lost.origin == lost.first_origin
+
+
+@pytest.mark.parametrize("scale", [.98, 1., 1.02])
+def test_wheel_error_corrects_travel_but_not_ranges(lap, scale):
+    lap.correct_by_blocks = False
+    straight_x = lap.paths["bumps"][0, 0]
+    measured_x = START[0] + scale * (straight_x - START[0])
+    for y in np.linspace(-.2, .4, 12):
+        lap.straight.observe(.35, 0., (measured_x, y, math.pi/2))
+    for distance in (.38, .36, .34):
+        lap.start.state = "accelerating"
+        lap.start.observe_zone((lap_node.BRAKING_ENTRY_M - distance) * scale, distance)
+    put(lap, "bumps", (measured_x, .72, math.pi/2))
+    drive(lap, .05)
+    assert lap.travel_factor == pytest.approx(1 / scale)
+    raw = lap.sensors.odometry[-1]
+    lap.sensors.nearest_pose.return_value = raw
+    lap.sensors.scan.points = np.array([[raw.x, raw.y + .55], [raw.x, raw.y + 1.05]])
+    pose = lap.global_pose(raw)
+    assert pose[0] == pytest.approx(straight_x)
+    seen = lap.survey_points(pose)
+    assert seen == pytest.approx(np.array([[.55, 0.], [1.05, 0.]]))
+    lap.move_to(raw, (.21, 1.72, 3.1))
+    assert lap.global_pose(raw) == pytest.approx((.21, 1.72, 3.1))
+    lap.new_lap()
+    assert lap.travel_factor == 1.
+
+
+def test_one_landmark_or_repeated_view_is_not_enough_to_rescale(lap):
+    lane = lap.straight
+    for _ in range(15):
+        lane.observe(.35, 0., (2.17, .1, math.pi/2))
+    assert lane.factor(.042) == 1.
+    lane.observe(.35, 0., (2.17, .4, math.pi/2))
+    assert lane.factor(None) == lane.factor(-.04) == 1.
 
 
 def test_section_gets_the_corrected_place(lost):
@@ -430,6 +466,16 @@ def test_missed_braking_zone_does_not_stop_the_lap(lap):
     assert lap.phase == "to_bumps"
     x = lap.global_pose(lap.sensors.odometry[0])[0]
     assert 1.12 < x < 1.48  # the axle stood inside the zone
+    assert lap.start.measured_entry_m is None
+
+
+def test_full_lap_allows_time_for_the_drive_to_stop(lap):
+    put(lap, "start", (1.36, START[1], 0.))
+    lap.braked_ns = NOW
+    lap.start_command((1.36, START[1], 0.), NOW + 1_500_000_000, .05)
+    assert lap.phase == "start"
+    lap.start_command((1.36, START[1], 0.), NOW + lap_node.BRAKE_HOLD_NS, .05)
+    assert lap.phase == "to_bumps"
 
 
 @pytest.mark.parametrize("step_s, fault", [(.2, False), (5., True)])
@@ -540,6 +586,48 @@ def test_scans_that_disagree_do_not_hold_the_robot(lap, side):
         in_track(lap, ahead[tick % 2])
         drive(lap, .05)
     assert lap.first_block is not None
+
+
+def shifted_faces(side, shift=0.):
+    """Front faces in the 24 December survey, with the last one hidden."""
+    return from_local(np.array([
+        (x + shift, side * y)
+        for x, offset in ((.575, .18), (1.065, -.24))
+        for y in np.linspace(offset - .115, offset + .115, 15)
+    ]), *ROADWORKS)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_measured_path_needs_three_scans_and_survives_a_retry(lap, side):
+    put(lap, "roadworks", ROADWORKS)
+    lap.first_block, lap.correct_by_blocks = None, False
+    lap.entered_ns -= int(lap_node.BLOCK_PATIENCE_S * 1e9)
+    for stamp, shift in enumerate((0., .008, -.008), 1):
+        lap.sensors.scan.stamp = stamp
+        in_track(lap, shifted_faces(side, shift))
+        for _ in range(3):  # the same scan is not a new confirmation
+            lap.find_first_block(lap.time)
+        if stamp < 3:
+            assert lap.first_block is None
+    assert lap.first_block == side
+    assert lap.slalom.first_block_m == pytest.approx(.63, abs=.015)
+    assert path_at(1.58, side, lap.slalom)[0] * side < -.065
+    original = lap.origin
+    lap.try_again(.48)  # beyond the model block, still before the real one
+    assert lap.first_block is None
+    assert lap.slalom.first_block_m == pytest.approx(.63, abs=.015)
+    assert lap.origin_before_blocks is None
+    assert lap.origin == original
+    lap.new_lap()
+    assert not lap.measured_slalom and lap.slalom is lap.roadworks
+
+
+def test_inconsistent_positions_do_not_move_the_path():
+    path = RoadworksConfig()
+    different = RoadworksConfig(block_spacing_m=.52)
+    assert confirmed_path([(1, path), (1, different), (1, path)]) is None
+    assert confirmed_path([(1, path), (1, None), (1, path)]) is None
+    assert confirmed_path([(1, path), (-1, path), (1, path)]) is None
 
 
 def test_robot_stuck_at_a_block_backs_up_and_tries_again(lap):
@@ -786,3 +874,7 @@ def test_robot_backs_away_straight_when_only_the_turn_is_in_the_way(lap):
     lap.sensors.scan.points = np.array([[.05, .119]] * 3)
     lap.tick()
     assert published(lap) == (0., 0.)
+    lap.obstacle_ticks = lap_node.RETREAT_TICKS
+    lap.tick()
+    assert lap.retreat_from is not None
+    assert published(lap) == (0., 0.)  # starting a retreat cannot release a forward command

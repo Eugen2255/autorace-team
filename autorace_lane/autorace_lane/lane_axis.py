@@ -1,6 +1,8 @@
 """Middle of a straight piece of lane, estimated while the robot drives along it."""
 
+from collections import deque
 import math
+from statistics import median
 
 import numpy as np
 
@@ -9,6 +11,43 @@ import numpy as np
 # expected to be this close to its place: metres across and radians.
 LANE_SIGMA_M = .01
 PRIOR_SIGMA = .10, .05
+
+
+class StraightMeasure:
+    """Estimate wheel travel from the distance to the straight across the start.
+
+    Only the middle of the straight between the first turn and the zigzag
+    counts. Both tapes must agree over a stretch, not just in one picture.
+    """
+
+    def __init__(self, start_x, straight_x):
+        self.start_x, self.straight_x = start_x, straight_x
+        self.samples = deque(maxlen=180)
+
+    def observe(self, ahead, left, pose):
+        x, y, yaw = pose
+        along = y + math.sin(yaw)*ahead + math.cos(yaw)*left
+        across = x + math.cos(yaw)*ahead - math.sin(yaw)*left
+        if -.1 <= along <= .85 and abs(yaw - math.pi/2) < .25:
+            self.samples.append((along, across))
+
+    def factor(self, zone_error):
+        """Multiply odometer travel by this factor, leaving lidar ranges unchanged."""
+        if len(self.samples) < 6:
+            return 1.
+        along, across = zip(*self.samples)
+        centre = median(across)
+        error = centre - self.straight_x
+        if (max(along) - min(along) < .18 or not .018 <= abs(error) <= .115
+                or median(abs(x - centre) for x in across) > .012):
+            return 1.
+        # The braking patch gives an independent check ~2.15 m into the run.
+        # A misplaced start, a poor camera estimate or a sideways slip can
+        # otherwise look like a wheel-scale error on the straight alone.
+        distance = self.straight_x - self.start_x
+        if zone_error is None or abs(zone_error - error * 2.15 / distance) > .025:
+            return 1.
+        return distance / (centre - self.start_x)
 
 
 class LaneAxis:
