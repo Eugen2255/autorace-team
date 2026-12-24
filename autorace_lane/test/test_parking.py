@@ -117,9 +117,10 @@ def test_enters_forwards_holds_then_reverses():
     start = 1_000_000_000
     assert parking.command(held, start) == (0., 0.)
     assert parking.stage == "parked"
-    assert parking.command(held, start + 2_000_000_000) == (0., 0.)
-    parking.command(held, start + 2_300_000_000)
-    assert parking.command(held, start + 2_400_000_000)[0] < 0
+    # The regulations ask for 2 s without motion, and the wheels may roll on for half a second.
+    assert parking.command(held, start + 2_500_000_000) == (0., 0.)
+    parking.command(held, start + 2_800_000_000)
+    assert parking.command(held, start + 2_900_000_000)[0] < 0
     parking.command((cx, 0., np.pi / 2), start + 3_000_000_000)
     parking.command((cx, 0., 0.), start + 4_000_000_000)
     assert parking.command((cx, 0., 0.), start + 5_000_000_000)[0] > 0

@@ -91,9 +91,10 @@ def test_something_else_in_the_scan_does_not_hold_the_robot_for_good():
     assert drive_under_the_arm(gate, lambda x: ("open", FLAG)) == "to_finish"
 
 
-def test_long_wait_before_the_lidar_sees_something_does_not_count():
+@pytest.mark.parametrize("scan", [POST, FLAG], ids=["camera", "both"])
+def test_only_the_time_in_which_the_sensors_disagree_counts(scan):
     gate = Gate()
-    assert gate.see("closed", POST, 25.) is None
+    assert gate.see("closed", scan, 25.) is None
     assert gate.see("open", FLAG, 30.) == pytest.approx(20., abs=.2)
 
 
@@ -223,6 +224,22 @@ def test_sensor_that_misses_the_arm_once_does_not_open_the_gate(still_seen):
         assert gate.see(None, POST, 2.8) is None
     assert gate.see(*still_seen, .1) is None
     assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
+
+
+def test_arm_in_two_scans_is_not_forgotten_at_the_next_one():
+    gate = Gate()
+    gate.see("closed", POST, 4.)
+    assert gate.see(None, POST, 2.8) is None
+    assert gate.see(None, FLAG, .2) is None
+    assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
+
+
+def test_lidar_that_misses_the_arm_in_every_third_scan_holds_the_robot():
+    gate = Gate()
+    for _ in range(100):
+        assert gate.see(None, FLAG, .2) is None
+        assert gate.see(None, POST, .1) is None
+    assert gate.see("open") == pytest.approx(.5, abs=.11)
 
 
 # What the camera saw of the lowered arm on the real track on 24 December 2026, in seconds. Most

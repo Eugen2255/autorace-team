@@ -56,6 +56,10 @@ SPEED = {
 # a second, so the place settles within a second and the noise averages out.
 CORRECTION_GAIN = .3
 
+# The stop in the braking zone, counted from the command to stop. The regulations ask for 1 s
+# without motion, and the wheels stop later than they are told to.
+BRAKING_HOLD_S = 1.8
+
 # How long the robot stands before it goes on without the reading it waits for, seconds.
 LANE_PATIENCE_S = 1.5  # in all, then the zigzag is driven by odometry...
 LANE_IS_BACK_S = 1.  # ...until the camera has seen the lane for so long without a break
@@ -372,7 +376,7 @@ class LapController(Node):
                     # The zone tells how far along the lane the robot is.
                     x += ZONE_EDGE_X - START[0] - self.start.zone_edge_m
                 self.move_to(self.sensors.odometry[-1], (START[0] + x, START[1] + y, yaw))
-            elif now - self.braked_ns >= 1_300_000_000:
+            elif now - self.braked_ns >= BRAKING_HOLD_S * 1e9:
                 self.enter("to_bumps")
         if not velocity:
             return 0., 0., self.start.state

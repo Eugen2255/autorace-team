@@ -11,4 +11,4 @@ parking:
     travel_mps: 0.115
     parking_mps: 0.09
     max_angular_rps: 0.60
-    hold_s: 2.3
+    hold_s: 2.8

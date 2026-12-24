@@ -145,7 +145,7 @@ FLAG_GONE_S = 3.  # the closed arm was seen, now no flag is seen at all
 # until the arm is up for certain: standing here to the end costs the finish as well.
 NEVER_CLOSED_S, SURELY_OPEN_S = 6., 1.
 NOTHING_SEEN_S = 12.
-RECENT_S = 3.  # so long the last picture of the lowered arm counts
+RECENT_S = 3.  # so long the lowered arm counts after a sensor has seen it last
 DOUBTED_S = 20.  # so long one sensor sees the arm against the other one before the robot goes
 # The reasons to go against one of the sensors: afterwards it does not stop the robot again.
 CAMERA_DOUBTED = "the flag is up and has left the scans, the camera sees something red in the lane"
@@ -223,6 +223,8 @@ class GateFinish:
         # The first ones again, but frames without the arm between them do not begin a new run.
         self.lowered, self.lowered_here = Run(), Run()
         self.arm, self.free = Run(), Run()  # the lidar's scans: the arm is there, it is not
+        # The arm in two or more scans in a row, which one without it does not make forgotten.
+        self.arm_twice = Run()
         self.released_by = None
         # Whether each sensor has seen the lowered arm in its last readings since the release.
         self.lately = {name: deque(maxlen=LAST_READINGS) for name in ("camera", "lidar")}
@@ -273,7 +275,9 @@ class GateFinish:
         self.arm_x = place if lowered else self.arm_x
         self.lately["lidar"].append(lowered)
         self.arm.go_on(lowered, stamp)
-        self.arm_seen |= self.arm.lasts(.1, stamp)
+        if self.arm.count > 1:  # a single one may be false
+            self.arm_twice.add(stamp)
+        self.arm_seen |= self.arm_twice.lasts(.1, stamp)
         if not self.is_from_before_the_stop(stamp):
             self.free.go_on(not lowered, stamp)
 
@@ -329,21 +333,23 @@ class GateFinish:
         surely_open = self.opened.lasts(SURELY_OPEN_S, now)
         if self.arm.count:
             return LIDAR_DOUBTED if (
-                surely_open and self.arm.lasts(DOUBTED_S, now)) else None
+                surely_open and self.arm.lasts(DOUBTED_S, now)
+                and self.not_closed.lasts(DOUBTED_S, now)) else None
+        seen_lately = self.lowered.is_recent(now) or self.arm_twice.is_recent(now)
         if self.closed_seen_here or self.arm_seen:
             if self.opened.lasts(OPEN_S, now):
                 return "the flag is up"
             if self.arm_seen:
-                if self.free.lasts(LIDAR_FREE_S, now) and not self.lowered.is_recent(now):
+                if self.free.lasts(LIDAR_FREE_S, now) and not seen_lately:
                     return "the lidar no longer sees the arm"
-            elif self.not_closed.lasts(FLAG_GONE_S, now):
+            elif self.not_closed.lasts(FLAG_GONE_S, now) and not seen_lately:
                 return "the flag has left the lane"
         elif self.closed_seen:
             if surely_open:
                 return "the flag is up"
         elif waited >= NEVER_CLOSED_S and surely_open:
             return "the flag is up, the closed arm was not seen"
-        elif waited >= NOTHING_SEEN_S and not self.lowered.is_recent(now) and (
+        elif waited >= NOTHING_SEEN_S and not seen_lately and (
                 self.not_closed.lasts(FLAG_GONE_S, now) or self.free.lasts(LIDAR_FREE_S, now)):
             return "no arm was seen at all"
         return None

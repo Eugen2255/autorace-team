@@ -39,7 +39,7 @@ class ParkingConfig:
     travel_mps: float = .115
     parking_mps: float = .09
     max_angular_rps: float = .60
-    hold_s: float = 2.3
+    hold_s: float = 2.8  # from the command to stop, the regulations ask for 2 s without motion
 
     def __post_init__(self):
         if not all(math.isfinite(value) and value > 0 for value in vars(self).values()):

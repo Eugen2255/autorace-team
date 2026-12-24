@@ -453,6 +453,14 @@ def test_braking_zone_tells_how_far_along_the_lane_the_robot_is(lap, farther):
     assert x == pytest.approx(ZONE_EDGE_X + lap.start_config.stop_inside_m, abs=.03)
 
 
+def test_robot_stands_long_enough_in_the_braking_zone(lap):
+    """The regulations ask for 1 s without motion, and the wheels may roll on for half a second."""
+    put(lap, "start", START)
+    commands = drive(lap, 5., until=lambda: lap.phase == "to_bumps")
+    assert lap.phase == "to_bumps"
+    assert 1.5 <= .05 * commands.count((0., 0.)) < 2.
+
+
 def test_operator_can_start_without_the_signal_once(lap):
     lap.observation = Mock(return_value=None)
     assert not any(any(command) for command in drive(lap, 1.))

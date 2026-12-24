@@ -181,26 +181,29 @@ def test_obstacle_in_a_scan_that_waits_for_its_pose_is_seen_at_once():
     assert ahead == pytest.approx(.50, abs=.001)
 
 
-def test_scan_in_a_pause_of_the_odometry_is_not_left_out():
-    """The scan before it does not show the obstacle yet, so the robot drove on for a while."""
+@pytest.mark.parametrize("age_ms", [125, 120, 60, 10])
+def test_obstacle_in_a_scan_between_two_poses_is_seen_where_it_is(age_ms):
+    """By the nearest pose alone it seemed 3.6 cm farther away, and the robot drove on."""
     sensors = sensors_with_a_good_scan()  # the last pose is 250 ms old
-    scan = laser_scan(NOW - 125 * MS)
+    scan = laser_scan(NOW - age_ms * MS)
     scan.ranges[180] = .30  # straight ahead
     sensors.on_scan(scan)
-    sensors.on_odom(odometry(NOW, .075, 0., 0.))  # both poses are far from the scan in time
+    sensors.on_odom(odometry(NOW, .075, 0., 0.))  # 0.30 m/s
     ahead, = [x for x, y in sensors.points_around(sensors.odometry[-1])
               if abs(y) < .01 and 0. < x < 1.]
-    assert ahead == pytest.approx(.30 - .0375, abs=.001)
+    assert ahead == pytest.approx(.30 - .0003 * age_ms, abs=.001)
 
 
-def test_pose_in_a_pause_of_the_odometry_lies_between_the_poses_around_it():
+def test_pose_between_two_samples_of_the_odometry():
     sensors = make_sensors(False)
-    sensors.on_odom(odometry(NOW - 400 * MS, 0., 0., 3.1))
+    sensors.on_odom(odometry(NOW - 200 * MS, 0., 0., 3.1))
     sensors.on_odom(odometry(NOW, -.08, .04, -3.1))  # the turn goes over 180 degrees
-    pose = sensors.pose_in_a_pause(NOW - 100 * MS)
+    pose = sensors.pose_at(NOW - 50 * MS)
     assert (pose.x, pose.y, pose.yaw) == pytest.approx((-.06, .03, 3.1 + .75 * (math.tau - 6.2)))
-    pose = sensors.pose_in_a_pause(NOW - 900 * MS)  # before the odometry has begun
+    pose = sensors.pose_at(NOW - 900 * MS)  # before the odometry has begun
     assert (pose.x, pose.y, pose.yaw) == pytest.approx((0., 0., 3.1))
+    pose = sensors.pose_at(NOW + 25 * MS)  # after the last sample: the motion goes on
+    assert (pose.x, pose.y) == pytest.approx((-.09, .04), abs=.001)
 
 
 def test_gap_behind_counts_before_the_pose_of_its_scan_is_known():

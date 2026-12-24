@@ -284,12 +284,14 @@ class SectionSensors:
         pose = min(self.odometry, key=lambda value: abs(value.stamp - stamp))
         return pose if abs(pose.stamp - stamp) <= 120_000_000 else None
 
-    def pose_in_a_pause(self, stamp):
-        """The pose at a moment that the odometry has left out, between the poses around it."""
+    def pose_at(self, stamp):
+        """The pose at this moment: between the two around it, or a little after the last one."""
         def nearest(poses, default=None):
             return min(poses, key=lambda pose: abs(pose.stamp - stamp), default=default)
 
         after = nearest(pose for pose in self.odometry if pose.stamp > stamp)
+        if after is None:
+            return self.pose_now(stamp)
         before = nearest((pose for pose in self.odometry if pose.stamp <= stamp), after)
         share = (stamp - before.stamp) / max(after.stamp - before.stamp, 1)
         return replace(after, x=before.x + share * (after.x - before.x),
@@ -334,13 +336,12 @@ class SectionSensors:
         """Place the scan by the odometry; return False if its pose is not known yet.
 
         A scan is never left out: the robot would go by the one before it, which may not show an
-        obstacle yet.
+        obstacle yet. By the nearest pose alone it would seem up to 4 cm farther at 0.30 m/s.
         """
         if self.pose_is_due(stamp):
             return False
-        pose = self.nearest_pose(stamp) or self.pose_in_a_pause(stamp)
         self.scan = LaserObservation(
-            stamp, self.steady.now().nanoseconds, from_base(base, pose), sees_behind)
+            stamp, self.steady.now().nanoseconds, from_base(base, self.pose_at(stamp)), sees_behind)
         return True
 
     def points_around(self, pose):

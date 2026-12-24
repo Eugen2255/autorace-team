@@ -22,7 +22,7 @@ from std_msgs.msg import String
 from autorace_lane.check_robocar_sensors import COMMAND_TOPIC, command_path
 from autorace_lane.start_brake import signal_color
 from floor_drive import ROBOT_DOMAIN, FloorDrive
-from stages import WAYS
+from stages import WAYS, is_over
 from wheels import ArmMotors, HOLD, Stop, Trigger, ignore_signals, init
 
 TOPICS = ("stage", "status", "signal", "first_block", "free_cell", "barrier", "correction")
@@ -89,6 +89,8 @@ class TrackTest(FloorDrive):
         return command_path(self.get_publishers_info_by_topic(COMMAND_TOPIC), self.get_subscriptions_info_by_topic(COMMAND_TOPIC))
 
     def switch(self, on, seconds=3.):
+        if on:
+            self.news.clear()  # the stages of an earlier lap
         answer = self.call(self.setter, SetParameters.Request(
             parameters=[Parameter("enabled", value=on).to_parameter_msg()]), seconds).results[0]
         self.marks.append((time.time(), f"enabled {on}: {answer.successful}"))
@@ -111,9 +113,11 @@ class TrackTest(FloorDrive):
                 print("%6.1f s %5.2f m  %s: %s" % (time.monotonic() - began, way, key, value), flush=True)
                 if key == "stage" and value in PHRASES:
                     self.say(PHRASES[value])
-                if key == "stage" and value == until:
+                if key == "stage" and is_over(until, value):
                     self.switch(False)
-                    return
+                    if value == until:
+                        return
+                    raise Stop(f"{until} was left out, the robot is at {value}, its reason is in lap.log")
                 if key == "signal" and value in ("red", "yellow") and self.seen["stage"] == "start/waiting_green":
                     self.say("Вижу красный.") if not any("Вижу красный" in m for _, m in self.marks) else None
                 if key == "status" and value == "obstacle_in_sweep":
