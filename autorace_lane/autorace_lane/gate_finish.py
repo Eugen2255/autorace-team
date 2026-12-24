@@ -139,14 +139,14 @@ def final_route(config):
 # How long the way must look free before the robot drives on, seconds.
 MIN_STOP_S = .75
 OPEN_S = .4  # the closed arm was seen, now the flag is up
-LIDAR_FREE_S = 3.  # the lidar saw the flag and it has gone; the camera does not see it either
+LIDAR_FREE_S = 3.  # the lidar saw the flag and it has gone
 FLAG_GONE_S = 3.  # the closed arm was seen, now no flag is seen at all
 # The judge lifts the arm 3-4 s after the stop. A robot that has never seen it lowered waits
 # until the arm is up for certain: standing here to the end costs the finish as well.
 NEVER_CLOSED_S, SURELY_OPEN_S = 6., 1.
 NOTHING_SEEN_S = 12.
-RECENT_S = 3.  # so long the last picture of the lowered arm counts if no other one comes
-LIDAR_DOUBTED_S = 20.
+RECENT_S = 3.  # so long the last picture of the lowered arm counts
+DOUBTED_S = 20.  # so long one sensor sees the arm against the other one before the robot goes
 # The reasons to go against one of the sensors: afterwards it does not stop the robot again.
 CAMERA_DOUBTED = "the flag is up and has left the scans, the camera sees something red in the lane"
 LIDAR_DOUBTED = "the camera sees that the arm is up, the lidar sees something else"
@@ -310,29 +310,33 @@ class GateFinish:
         """Decide by the camera and the lidar whether the arm is up; return the reason.
 
         While a sensor sees the lowered arm, the robot stands. Only the raised flag outweighs
-        that: against the lidar after a long wait, against something red in the lane if the
-        lidar has seen the arm go. If no sensor sees the arm now but one of them has, it must be
-        seen to go, and from the same place: the flag leaves the picture as the robot drives too.
+        that, and only after a long wait. Something red at the post is no proof: on the real
+        track the camera saw it there most of the time that the arm was down.
+        If no sensor sees the arm now but one of them has, it must be seen to go, and from the
+        same place: the flag leaves the picture as the robot drives too. A sensor may also miss
+        the arm for a moment. So without the raised flag each sensor that has seen the arm must
+        have lost it for long, not only one of them.
         These waits have no limit, because time alone never sends the robot under a lowered arm.
         If nobody has seen the arm, the wait ends.
         """
         waited = (now - self.stopped_ns) / 1e9
         if waited < MIN_STOP_S:
             return None
-        arm_has_gone = self.arm_seen and self.free.lasts(LIDAR_FREE_S, now)
         if self.closed.is_recent(now):
             return CAMERA_DOUBTED if (
-                arm_has_gone and self.both.lasts(LIDAR_FREE_S, now)) else None
+                self.arm_seen and self.free.lasts(DOUBTED_S, now)
+                and self.both.lasts(DOUBTED_S, now)) else None
         surely_open = self.opened.lasts(SURELY_OPEN_S, now)
         if self.arm.count:
             return LIDAR_DOUBTED if (
-                surely_open and self.arm.lasts(LIDAR_DOUBTED_S, now)) else None
-        if arm_has_gone:
-            return "the lidar no longer sees the arm"
+                surely_open and self.arm.lasts(DOUBTED_S, now)) else None
         if self.closed_seen_here or self.arm_seen:
             if self.opened.lasts(OPEN_S, now):
                 return "the flag is up"
-            if self.closed_seen_here and self.not_closed.lasts(FLAG_GONE_S, now):
+            if self.arm_seen:
+                if self.free.lasts(LIDAR_FREE_S, now) and not self.lowered.is_recent(now):
+                    return "the lidar no longer sees the arm"
+            elif self.not_closed.lasts(FLAG_GONE_S, now):
                 return "the flag has left the lane"
         elif self.closed_seen:
             if surely_open:

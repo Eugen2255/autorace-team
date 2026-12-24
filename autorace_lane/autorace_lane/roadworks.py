@@ -292,6 +292,15 @@ def in_the_way(points, linear, angular):
             or obstacle_in_sweep(points, linear, angular, CORE_OUTLINE_M))
 
 
+def obstacle_on_the_slalom(points, linear, angular):
+    """Whether something stands ahead of a robot that drives between the blocks.
+
+    A thin thing gives the lidar only one or two points. It counts where the body itself will be.
+    """
+    return (obstacle_in_sweep(points, linear, angular, SLALOM_OUTLINE_M, TIGHT_HITS)
+            or obstacle_in_sweep(points, linear, angular, CORE_OUTLINE_M))
+
+
 def presses_on(points, linear, angular):
     """Whether the body would come over these points, or farther over those that touch it."""
     now = clearance(points, BODY_OUTLINE_M)

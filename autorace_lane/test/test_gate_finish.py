@@ -196,7 +196,7 @@ def test_something_red_behind_the_lane_does_not_hold_the_robot_for_good():
     for _ in range(20):  # the red thing at the post comes and goes, the one in the lane stays
         assert gate.see("both", POST, .3) is None
         assert gate.see("closed", POST, .1) is None
-    assert gate.see("both", POST, 10.) == pytest.approx(3., abs=.2)
+    assert gate.see("both", POST, 30.) == pytest.approx(20., abs=.2)
     # It does not stop the robot again behind the line, but the arm in the scan does.
     for points, stage in ((POST, "to_finish"), (FLAG, "waiting_gate")):
         for _ in range(3):
@@ -209,6 +209,38 @@ def test_flag_recognised_in_every_other_frame_holds_the_robot():
     for _ in range(300):
         assert gate.see("closed", POST, .1) is None
         assert gate.see(None, POST, .1) is None
+
+
+@pytest.mark.parametrize("still_seen", [("closed", POST), (None, FLAG)], ids=["camera", "lidar"])
+def test_sensor_that_misses_the_arm_once_does_not_open_the_gate(still_seen):
+    """The other sensor has lost the lowered arm long ago."""
+    gate = Gate()
+    gate.see("closed", FLAG, 1.)
+    for _ in range(10):
+        assert gate.see(*still_seen, 4.) is None
+        assert gate.see(None, POST, .1) is None
+        assert gate.see(*still_seen, .1) is None
+        assert gate.see(None, POST, 2.8) is None
+    assert gate.see(*still_seen, .1) is None
+    assert gate.see(None, POST, 10.) == pytest.approx(3., abs=.2)
+
+
+# What the camera saw of the lowered arm on the real track on 24 December 2026, in seconds. Most
+# of the time there was something red at the post too.
+REAL_LOWERED_ARM = [("both", 3.5), ("closed", .2), ("both", .6), ("closed", .1), ("both", 6.1),
+                    ("closed", 1.5), ("both", .2), ("closed", .5)]
+
+
+@pytest.mark.parametrize("lidar_sees", [0., 1., 4., 99.])
+def test_red_thing_at_the_post_of_the_lowered_arm_is_not_the_raised_flag(lidar_sees):
+    gate, begin = Gate(), 10**9
+    gate.see("both", FLAG, .5)
+    for _ in range(3):
+        for position, seconds in REAL_LOWERED_ARM:
+            for _ in range(round(seconds * 10)):
+                sees = (gate.now - begin) / 1e9 < lidar_sees
+                assert gate.see(position, FLAG if sees else POST, .1) is None
+    assert gate.see("open", POST) == pytest.approx(.5, abs=.11)
 
 
 def test_single_points_in_the_place_of_the_arm_do_not_hold_the_robot_for_good():

@@ -181,6 +181,28 @@ def test_obstacle_in_a_scan_that_waits_for_its_pose_is_seen_at_once():
     assert ahead == pytest.approx(.50, abs=.001)
 
 
+def test_scan_in_a_pause_of_the_odometry_is_not_left_out():
+    """The scan before it does not show the obstacle yet, so the robot drove on for a while."""
+    sensors = sensors_with_a_good_scan()  # the last pose is 250 ms old
+    scan = laser_scan(NOW - 125 * MS)
+    scan.ranges[180] = .30  # straight ahead
+    sensors.on_scan(scan)
+    sensors.on_odom(odometry(NOW, .075, 0., 0.))  # both poses are far from the scan in time
+    ahead, = [x for x, y in sensors.points_around(sensors.odometry[-1])
+              if abs(y) < .01 and 0. < x < 1.]
+    assert ahead == pytest.approx(.30 - .0375, abs=.001)
+
+
+def test_pose_in_a_pause_of_the_odometry_lies_between_the_poses_around_it():
+    sensors = make_sensors(False)
+    sensors.on_odom(odometry(NOW - 400 * MS, 0., 0., 3.1))
+    sensors.on_odom(odometry(NOW, -.08, .04, -3.1))  # the turn goes over 180 degrees
+    pose = sensors.pose_in_a_pause(NOW - 100 * MS)
+    assert (pose.x, pose.y, pose.yaw) == pytest.approx((-.06, .03, 3.1 + .75 * (math.tau - 6.2)))
+    pose = sensors.pose_in_a_pause(NOW - 900 * MS)  # before the odometry has begun
+    assert (pose.x, pose.y, pose.yaw) == pytest.approx((0., 0., 3.1))
+
+
 def test_gap_behind_counts_before_the_pose_of_its_scan_is_known():
     sensors = sensors_with_a_good_scan()
     sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=100, towards_deg=180))

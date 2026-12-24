@@ -1,6 +1,7 @@
 """Let the lap controller drive a part of the real track, with spoken prompts: track_test.py UNTIL [--go]
 
-UNTIL is the stage of the lap at which the robot has to stop: start/stopped, bumps, roadworks, finished...
+UNTIL is the stage of the lap at which the robot has to stop: start/stopped, bumps, roadworks, finished... The names and the
+longest way to each are in stages.py.
 The lap controller (robocar_real.launch.py) drives. This program arms the robot, switches the controller on after
 the person at Safety has released the button, and switches it off at UNTIL, after too long a way or time, and when
 something goes wrong. The robot starts at the green light. Without --go nothing is armed or moved.
@@ -21,6 +22,7 @@ from std_msgs.msg import String
 from autorace_lane.check_robocar_sensors import COMMAND_TOPIC, command_path
 from autorace_lane.start_brake import signal_color
 from floor_drive import ROBOT_DOMAIN, FloorDrive
+from stages import WAYS
 from wheels import ArmMotors, HOLD, Stop, Trigger, ignore_signals, init
 
 TOPICS = ("stage", "status", "signal", "first_block", "free_cell", "barrier", "correction")
@@ -157,11 +159,11 @@ def spoken(reason, armed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("until")
+    parser.add_argument("until", choices=WAYS)
     parser.add_argument("--go", action="store_true")
     parser.add_argument("--now", action="store_true", help="the light may be green already: five seconds after Safety is released")
     parser.add_argument("--fake", action="store_true", help="talk to fake_track.py, never in the domain of the robot")
-    parser.add_argument("--metres", type=float, default=4., help="longest way")
+    parser.add_argument("--metres", type=float, help="longest way, by default that of the stage")
     parser.add_argument("--seconds", type=float, default=600.)
     parser.add_argument("--wait", type=float, default=300., help="seconds given to the person at Safety")
     parser.add_argument("--out", default="track.npz")
@@ -218,7 +220,7 @@ def main():
                 node.destroy_subscription(node.eye)
                 node.switch(True)
                 node.say("Готов. Когда отойдёте, включите зелёный.")
-            node.follow(args.until, args.metres, args.seconds)
+            node.follow(args.until, args.metres or WAYS[args.until], args.seconds)
         else:
             node.say("Проверка голоса. Робот никуда не поедет.")
         clean = True

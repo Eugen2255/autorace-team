@@ -284,6 +284,18 @@ class SectionSensors:
         pose = min(self.odometry, key=lambda value: abs(value.stamp - stamp))
         return pose if abs(pose.stamp - stamp) <= 120_000_000 else None
 
+    def pose_in_a_pause(self, stamp):
+        """The pose at a moment that the odometry has left out, between the poses around it."""
+        def nearest(poses, default=None):
+            return min(poses, key=lambda pose: abs(pose.stamp - stamp), default=default)
+
+        after = nearest(pose for pose in self.odometry if pose.stamp > stamp)
+        before = nearest((pose for pose in self.odometry if pose.stamp <= stamp), after)
+        share = (stamp - before.stamp) / max(after.stamp - before.stamp, 1)
+        return replace(after, x=before.x + share * (after.x - before.x),
+                       y=before.y + share * (after.y - before.y),
+                       yaw=before.yaw + share * math.remainder(after.yaw - before.yaw, math.tau))
+
     def on_scan(self, msg):
         stamp, now = stamp_ns(msg.header.stamp), self.ros_now()
         latest = None if self.scan is None else self.scan.stamp
@@ -319,10 +331,14 @@ class SectionSensors:
         return None if ahead > MAX_BLIND_ARC_RAD else (points, behind <= MAX_BLIND_ARC_RAD)
 
     def place_scan(self, stamp, base, sees_behind):
-        """Place the scan by the odometry; return False if its pose is not known yet."""
-        pose = self.nearest_pose(stamp)
-        if pose is None:
-            return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
+        """Place the scan by the odometry; return False if its pose is not known yet.
+
+        A scan is never left out: the robot would go by the one before it, which may not show an
+        obstacle yet.
+        """
+        if self.pose_is_due(stamp):
+            return False
+        pose = self.nearest_pose(stamp) or self.pose_in_a_pause(stamp)
         self.scan = LaserObservation(
             stamp, self.steady.now().nanoseconds, from_base(base, pose), sees_behind)
         return True

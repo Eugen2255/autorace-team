@@ -3,7 +3,7 @@
 # helps to put the robot on the start, drives, ends the recording and tells the result.
 #
 #   bash race.sh                  the full lap, and the same again for the second attempt
-#   bash race.sh start/stopped    only to the end of a stage, here the first straight
+#   bash race.sh start/stopped    only until this stage begins, here the first straight and the stop after it
 #   bash race.sh watch            only shows the prompts of a drive that is under way
 #
 # On a Mac it connects to the robot, runs itself there and reads the prompts aloud. The address comes from
@@ -12,6 +12,8 @@
 # which also ends the recording.
 # Before the command: NAME=straight names the folder in ~/track-24, PLACE=no gives no help at the start, RECORD=no records nothing.
 repo=$(cd "$(dirname "$0")" && pwd); E=$repo/evidence; drive=$E/2026-12-24-track-drive/drive
+# With a wrong name the robot would drive past the place where it has to stop, so nothing is started.
+case ${1:-finished} in watch|inside) ;; *) python3 "$drive/stages.py" "${1:-finished}" || exit 1;; esac
 
 if [ "$(uname)" = Darwin ]; then
   if [ "$ROBOT" ]; then to=($ROBOT); else
@@ -47,8 +49,7 @@ if runs drive; then
 elif [ "$1" = watch ]; then
   cat ~/track-24/last/result.txt 2>/dev/null || echo "Заезд не начат, запустите race.sh ещё раз."; exit
 else
-  [ $# = 0 ] && set -- finished --metres 30; from=+1
-  case $1 in finished|*/*) ;; *) echo "Первое слово — участок, в конце которого остановиться: finished или, например, start/stopped."; exit 1;; esac
+  [ $# = 0 ] && set -- finished; from=+1
   N=${NAME:-lap-$(date +%H%M%S)}; D=~/track-24/$N; [ -e "$D" ] && { echo "Папка $D уже есть, задайте другое имя: NAME=..."; exit 1; }
   mkdir -p "$D"; touch "$D/stand.log" "$D/say.log"; ln -sfn "$D" ~/track-24/last
   trap 'echo; fail "Остановлено. Робот не ехал."' INT

@@ -36,9 +36,8 @@ from .parking import (
     Parking, ParkingConfig, camera_occupied, lidar_occupied, lidar_votes, marker_colors,
 )
 from .roadworks import (
-    SLALOM_OUTLINE_M, TIGHT_HITS, RoadworksConfig, SeenBlock, SeenSlalom, all_blocks,
-    first_block_side, in_the_way, likely_block_side, obstacle_in_sweep, seen_blocks, steering,
-    to_local,
+    RoadworksConfig, SeenBlock, SeenSlalom, all_blocks, first_block_side, in_the_way,
+    likely_block_side, obstacle_in_sweep, obstacle_on_the_slalom, seen_blocks, steering, to_local,
 )
 from .section_sensors import POSE_LEAD_NS, PlanarPose, SectionSensors, stamp_ns
 from .start_brake import StartBrake, StartBrakeConfig, braking_entry_distance
@@ -667,11 +666,9 @@ class LapController(Node):
         # The runtime limits the speed and the turn apart, so the robot may take another arc.
         arcs = {(linear, angular), (float(np.clip(linear, -RUNTIME_MPS, RUNTIME_MPS)),
                                     float(np.clip(angular, -RUNTIME_RPS, RUNTIME_RPS)))}
-        if self.phase == "roadworks" and isinstance(self.slalom, SeenSlalom):
-            near = any(obstacle_in_sweep(points, *arc, SLALOM_OUTLINE_M, TIGHT_HITS)
-                       for arc in arcs)
-        else:
-            near = any(obstacle_in_sweep(points, *arc) for arc in arcs)
+        between_the_blocks = self.phase == "roadworks" and isinstance(self.slalom, SeenSlalom)
+        is_near = obstacle_on_the_slalom if between_the_blocks else obstacle_in_sweep
+        near = any(is_near(points, *arc) for arc in arcs)
         self.clear_ticks = 0 if near else self.clear_ticks + 1
         if self.clear_ticks >= CLEAR_TICKS:
             self.squeezing, self.obstacle_ticks = False, 0

@@ -727,6 +727,20 @@ def test_blocks_stay_where_the_lidar_saw_them_when_the_lane_corrects_the_place(l
     assert lap.slalom.blocks[0].near_m != pytest.approx(blocks[0].near_m, abs=.01)
 
 
+@pytest.mark.parametrize("points, stops", [
+    ([(.10, 0.)], True),  # a thing as thin as a stick is seen in one point
+    ([(.10, 0.), (.10, .002), (.19, .004)], True),
+    ([(.10, .110)], False),  # the noise of a block that stands beside the way
+    ([(.10, .110), (.05, -.110)], False),
+    ([(.10, .110), (.10, .111), (.10, .112)], True),
+])
+def test_thin_thing_ahead_stops_the_robot_between_the_blocks(lap, points, stops):
+    blocks = tuple(SeenBlock(.60 + .4 * k, .12, side) for k, side in enumerate((-1, 1, -1)))
+    lap.phase, lap.slalom = "roadworks", SeenSlalom(blocks, .10, .75)
+    lap.sensors.scan.points = np.array(points)
+    assert lap.blocked(lap.sensors.odometry[0], .10, 0.) is stops
+
+
 def test_way_leaves_more_room_to_the_blocks_at_every_new_attempt():
     blocks = tuple(SeenBlock(.76 + .4 * k, .12, side) for k, side in enumerate((-1, 1, -1)))
     way = SeenSlalom(blocks, .10, .75)
