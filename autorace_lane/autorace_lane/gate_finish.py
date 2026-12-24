@@ -206,8 +206,9 @@ class GateFinish:
     gives the axis of the section, and the stop line gives the progress along it.
     """
 
-    def __init__(self, config):
+    def __init__(self, config, *, require_confirmation=False):
         self.config = config
+        self.require_confirmation = require_confirmation
         self.stage = "approach"
         self.line_estimates = deque(maxlen=3)
         self.line_seen = False
@@ -320,6 +321,18 @@ class GateFinish:
         if waited < MIN_STOP_S:
             return None
         arm_has_gone = self.arm_seen and self.free.lasts(LIDAR_FREE_S, now)
+        if self.require_confirmation:
+            # The real arm may be below the scan plane. Accept a raised flag or
+            # a transition from occupied to clear, never just a timeout.
+            if self.closed.is_recent(now) or self.arm.count or not self.free.lasts(OPEN_S, now):
+                return None
+            if self.opened.lasts(OPEN_S, now):
+                return "the flag is up"
+            if arm_has_gone:
+                return "the lidar no longer sees the arm"
+            if self.closed_seen_here and self.not_closed.lasts(FLAG_GONE_S, now):
+                return "the flag has left the lane"
+            return None
         if self.closed.is_recent(now):
             return CAMERA_DOUBTED if (
                 arm_has_gone and self.both.lasts(LIDAR_FREE_S, now)) else None
@@ -356,6 +369,13 @@ class GateFinish:
 
     def release(self, now):
         """The reason to drive on, or None; what one sensor alone gets wrong is not trusted."""
+        if self.require_confirmation:
+            reason = self.way_is_free(now)
+            if reason:
+                self.seen_back_by.clear()
+                for readings in self.lately.values():
+                    readings.clear()
+            return reason
         if self.seen_back_by:
             self.note_the_arm()  # the other sensor may see it only from the line
         reason = self.way_is_free(now)

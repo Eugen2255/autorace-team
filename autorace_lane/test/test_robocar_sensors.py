@@ -10,7 +10,8 @@ import pytest
 from sensor_msgs.msg import Image, Imu, LaserScan
 
 from autorace_lane.check_robocar_sensors import (
-    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SCAN_MAX_AGE_NS, SensorCheck, camera, command_path, imu, scan,
+    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SCAN_MAX_AGE_NS, SensorCheck, camera, command_path, imu,
+    lidar_mount, scan,
 )
 from gap_scan import scan_with_gap
 
@@ -79,6 +80,21 @@ def test_gaps_are_not_judged_until_the_place_of_the_lidar_is_known():
     valid, details = scan(scan_with_gap(0, 100), None)
     assert valid
     assert "blind_ahead_deg" not in details
+
+
+@pytest.mark.parametrize("yaw, forward, passes", [
+    (0., True, True), (math.pi, True, False), (-math.pi, False, True),
+])
+def test_forward_lidar_requires_the_correct_transform(yaw, forward, passes):
+    q = SimpleNamespace(x=0., y=0., z=math.sin(yaw / 2), w=math.cos(yaw / 2))
+    pose = SimpleNamespace(transform=SimpleNamespace(rotation=q))
+    tf = SimpleNamespace(lookup_transform=lambda *_: pose)
+    result = lidar_mount(tf, "laser_frame", forward)
+    assert result["pass"] is passes
+    assert result["yaw_deg"] == pytest.approx(math.degrees(yaw))
+    q.z = q.w = 0.
+    assert not lidar_mount(tf, "laser_frame", forward)["pass"]
+    assert not lidar_mount(tf, None, forward)["pass"]
 
 
 def test_report_gives_the_widest_gaps_of_the_whole_check():

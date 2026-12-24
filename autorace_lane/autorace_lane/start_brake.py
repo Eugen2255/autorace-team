@@ -178,6 +178,7 @@ class StartBrake:
         self.signal = SignalWatch()
         self.clear_green()
         self.zone_estimates = deque(maxlen=3)
+        self.measured_entry_m = None
         self.stop_at_m = None
         self.speed = 0.0
 
@@ -223,6 +224,7 @@ class StartBrake:
             and distance_m <= .38
         ):
             self.stop_at_m = median(self.zone_estimates)
+            self.measured_entry_m = self.stop_at_m - c.stop_inside_m
             self.state = "braking"
 
     def command_speed(self, travel_m, dt_s, ready):
