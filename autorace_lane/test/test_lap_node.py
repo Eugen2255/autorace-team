@@ -16,7 +16,9 @@ from autorace_lane.controller import LanePID, PIDConfig
 from autorace_lane.enable_switch import EnableSwitch
 from autorace_lane.gate_finish import GateFinishConfig
 from autorace_lane.landmarks import block_centres
-from autorace_lane.lap_node import SPEED, ZONE_EDGE_X, LapController, section_pose
+from autorace_lane.lap_node import (
+    OBSTACLE_PATIENCE_TICKS, SPEED, ZONE_EDGE_X, LapController, section_pose,
+)
 from autorace_lane.lap_paths import GATE, PARKING, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
 from autorace_lane.roadworks import (
@@ -26,6 +28,8 @@ from autorace_lane.roadworks import (
 from autorace_lane.section_sensors import PlanarPose
 from autorace_lane.start_brake import StartBrakeConfig
 from block_scan import from_local, lidar_hits
+from gap_scan import scan_with_gap
+from sensor_messages import odometry, picture, sensors_without_ros, stamped
 
 
 NOW = 100_000_000_000
@@ -39,7 +43,7 @@ def lap():
     node.parking_config, node.gate_config = ParkingConfig(), GateFinishConfig()
     node.pid = LanePID(PIDConfig(speed_mps=SPEED["bumps"]))
     node.paths = connections()
-    node.links = {"to_parking": "parking"}
+    node.links = {phase: phase.removeprefix("to_") for phase in node.paths if phase != "bumps"}
     node.forget_lane()
     node.parameters = {"enabled": True, "start_without_signal": False}
     node.get_parameter = lambda name: SimpleNamespace(value=node.parameters[name])
@@ -66,6 +70,8 @@ def lap():
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, 0., 0., 0.)])
     node.sensors.pose_now = lambda now: node.sensors.odometry[-1]
     node.sensors.scan.points = np.empty((0, 2))
+    node.sensors.points_around = lambda pose: to_local(
+        node.sensors.scan.points, pose.x, pose.y, pose.yaw)
     node.sensors.readiness.return_value = node.sensors.picture.return_value = None
     node.sensors.pose_is_due.return_value = False
     node.sensors.pictures, node.sensors.lidar_at = [(NOW, None)], (0., 0.)
@@ -113,18 +119,80 @@ def test_unreadable_frame_is_no_green_but_does_not_stop_the_run_up(lap, state, m
     assert lap.start.state == state
 
 
-def test_only_the_traffic_light_and_the_lane_need_the_camera(lap):
-    def camera_needed():
-        lap.tick()
-        return lap.sensors.readiness.call_args.kwargs["camera"]
+@pytest.fixture
+def on_the_track(lap):
+    """Drive by real SectionSensors; the function moves the time on and gives the readings."""
+    def go_on(seconds, camera="good"):
+        for _ in range(round(seconds * 20)):
+            lap.time += 50_000_000
+            pose = lap.sensors.odometry[-1]
+            lap.sensors.on_odom(odometry(lap.time, pose.x, pose.y, pose.yaw))
+            lap.sensors.on_scan(stamped(scan_with_gap(0, 0, laser_yaw=0.), lap.time))
+            if camera != "silent":
+                lap.sensors.on_image(picture(lap.time, covered=camera == "covered"))
+                see_lane(lap, lap.time, None if camera == "covered" else .5)
+            lap.tick()
+        return any(published(lap)), lap.status.call_args.args[1]
 
-    assert camera_needed()
-    lap.parameters["start_without_signal"] = True  # the way out when the camera is dead too
-    assert not camera_needed()
-    assert lap.start.state == "accelerating"
-    assert not camera_needed()
-    lap.enter("bumps")  # LaneSample has an age limit of its own
-    assert not camera_needed()
+    def stand(phase):
+        place = {"start": START, "roadworks": ROADWORKS, "parking": PARKING, "gate": GATE}.get(
+            phase) or tuple(lap.paths[phase][0, :3])
+        put(lap, phase, place)
+        lap.camera, lap.sensors = CameraModel(), sensors_without_ros(lap.steady)
+        lap.sensors.on_odom(odometry(
+            lap.time, place[0] - START[0], place[1] - START[1], place[2]))
+        lap.start.state = "accelerating" if phase == "start" else "stopped"
+        lap.first_block = 1
+        return go_on
+
+    return stand
+
+
+@pytest.mark.parametrize("fault, reason", [
+    ("silent", "stale_frame"), ("covered", "camera_covered"),
+])
+@pytest.mark.parametrize("phase", [
+    "start", "to_bumps", "bumps", "to_roadworks", "roadworks", "to_parking", "parking", "to_gate",
+    "gate",
+])
+def test_robot_stands_in_every_section_until_the_camera_is_back(on_the_track, phase, fault, reason):
+    go_on = on_the_track(phase)
+    assert go_on(.3)[0]
+    assert go_on(.4, fault)[0]  # one lost picture is no reason to stop
+    assert go_on(.05, fault) == (False, reason)
+    assert go_on(20., fault) == (False, reason)  # no wait ends it
+    assert go_on(.1)[0]
+
+
+def test_operator_cannot_send_the_robot_off_without_a_camera(lap, on_the_track):
+    go_on = on_the_track("start")
+    lap.start.state = "waiting_green"
+    lap.parameters["start_without_signal"] = True
+    assert go_on(1., "silent") == (False, "waiting_for_frame")
+    assert lap.start.state == "waiting_green"
+    assert go_on(.1)[0]  # the request has stayed in force
+
+
+@pytest.mark.parametrize("phase, waited", [
+    ("roadworks", lambda lap: (lap.time - lap.entered_ns) / 1e9),
+    ("parking", lambda lap: (lap.time - lap.parking.selecting_since_ns) / 1e9),
+    ("gate", lambda lap: (lap.time - lap.gate.stopped_ns) / 1e9),
+])
+def test_time_without_a_camera_is_no_time_spent_on_looking(lap, on_the_track, phase, waited):
+    go_on = on_the_track(phase)
+    if phase == "roadworks":
+        lap.first_block = None
+        lap.find_first_block = Mock()
+    elif phase == "parking":
+        lap.parking.stage = "selecting"
+    else:
+        lap.gate.stop_at_the_gate(lap.time)
+    go_on(1.)
+    assert waited(lap) == pytest.approx(1., abs=.06)
+    go_on(30., "silent")
+    assert waited(lap) == pytest.approx(1.4, abs=.06)  # the last picture has served for 0.4 s
+    go_on(.5)
+    assert waited(lap) == pytest.approx(1.9, abs=.06)
 
 
 def test_start_position_is_the_simulated_one(lap):
@@ -943,3 +1011,14 @@ def test_robot_backs_away_straight_when_only_the_turn_is_in_the_way(lap):
     lap.sensors.scan.points = np.array([[.05, .119]] * 3)
     lap.tick()
     assert published(lap) == (0., 0.)
+
+
+def test_robot_leaves_the_parking_cell_straight_when_only_the_turn_is_in_the_way(lap):
+    lap.phase, lap.parking.stage = "parking", "reversing"
+    lap.command = Mock(return_value=(-.12, .40, "parking"))
+    lap.sensors.scan.points = np.array([[-.17, -.119]] * 3)
+    lap.tick()
+    assert published(lap) == (0., 0.)
+    for _ in range(OBSTACLE_PATIENCE_TICKS):
+        lap.tick()
+    assert published(lap) == pytest.approx((-.12, 0.))

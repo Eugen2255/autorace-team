@@ -29,6 +29,8 @@ COMMAND_TYPE = "geometry_msgs/msg/TwistStamped"
 # The nodes that turn commands into motion, on the robot and in the simulator. Any other
 # subscriber, such as a recorder or "ros2 topic echo", only listens.
 DRIVERS = ("robocar_runtime", "cmd_vel_adapter")
+# Our nodes that may send commands: cmd_session on the robot, a controller itself without it.
+COMMANDERS = ("cmd_session", "autorace_lap", "lane_guard", "roadworks", "parking", "gate_finish")
 RUNTIME_SCAN_FRAME = "laser_frame"  # robocar_runtime refuses to drive on any other
 # The gaps of a scan come and go: the report gives the widest ones of the whole check.
 ARCS = ("widest_blind_arc_deg", "blind_ahead_deg", "blind_behind_deg")
@@ -86,6 +88,7 @@ class SensorCheck:
         self.max_age_ns = max_age_ns
         self.count = self.bad = self.reordered = 0
         self.stale = self.future = 0
+        self.oldest_ns = 0  # the greatest age of the newest message before the next one came
         self.first = self.last = None
         self.details, self.widest = {}, {}
 
@@ -97,8 +100,9 @@ class SensorCheck:
         self.details = {"frame": msg.header.frame_id, **detail}
         for name in detail.keys() & set(ARCS):
             self.widest[name] = max(detail[name], self.widest.get(name, 0.))
-        if self.last is not None and stamp < self.last:
-            self.reordered += 1
+        if self.last is not None:
+            self.oldest_ns = max(self.oldest_ns, now_ns - self.last)
+            self.reordered += stamp < self.last
         if stamp <= 0 or not valid or not msg.header.frame_id:
             self.bad += 1
         elif stamp > now_ns:
@@ -115,24 +119,41 @@ class SensorCheck:
         rate = (self.count-1) / dt if dt > 0 else 0.
         age = None if self.last is None else now_ns - self.last
         fresh = age is not None and 0 <= age <= self.max_age_ns
-        return {"pass": self.count >= 3 and dt > 0 and fresh
+        # The controller stops the robot whenever the newest message gets too old.
+        oldest = None if age is None else max(age, self.oldest_ns)
+        without_pauses = fresh and oldest <= self.max_age_ns
+        return {"pass": self.count >= 3 and dt > 0 and without_pauses
                 and not (self.bad or self.reordered or self.stale or self.future),
                 "messages": self.count, "rate_hz": round(rate, 2), "invalid": self.bad,
                 "out_of_order": self.reordered, "stale": self.stale, "future": self.future,
                 "latest_age_ms": None if age is None else round(age / 1e6, 2),
+                "oldest_ms": None if oldest is None else round(oldest / 1e6, 2),
+                "age_limit_ms": round(self.max_age_ns / 1e6),
                 **self.details, **self.widest}
 
 
 def command_path(publishers, subscriptions):
+    """Judge who sends the commands of motion and who carries them out.
+
+    One node may do each. A second runtime would drive the wheels against the first one, and
+    nobody can tell what a node that is not ours will send.
+    """
     def describe(endpoints):
         return sorted(f"{entry.node_namespace.rstrip('/')}/{entry.node_name}"
                       for entry in endpoints)
 
     receivers = [entry for entry in subscriptions if entry.topic_type == COMMAND_TYPE
                  and entry.node_name in DRIVERS]
+    problems = {
+        "no_receiver": not receivers,
+        "several_receivers": len(receivers) > 1,
+        "several_publishers": len(publishers) > 1,
+        "unknown_publisher": any(entry.node_name not in COMMANDERS for entry in publishers),
+        "wrong_type": any(entry.topic_type != COMMAND_TYPE for entry in publishers),
+    }
     return {
-        "pass": bool(receivers) and len(publishers) <= 1
-        and all(entry.topic_type == COMMAND_TYPE for entry in publishers),
+        "pass": not any(problems.values()),
+        "problems": [name for name, found in problems.items() if found],
         "publishers": describe(publishers),
         "twist_stamped_subscribers": describe(receivers),
     }

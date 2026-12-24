@@ -37,7 +37,7 @@ def test_section_does_not_back_up_into_a_gap_of_the_scan(make):
     node, place = make()
     node.origin = PlanarPose(0, 0, 0., 0., 0.)
     node.sensors = Mock(odometry=[PlanarPose(NOW, NOW, *place)])
-    node.sensors.scan.points = np.empty((0, 2))
+    node.sensors.scan.points = node.sensors.points_around.return_value = np.empty((0, 2))
     node.sensors.scan.stamp = NOW
     node.sensors.shows_the_way = lambda linear, angular: True
     assert node.command(NOW)[0] < 0

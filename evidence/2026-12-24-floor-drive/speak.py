@@ -1,6 +1,7 @@
 """Reads aloud what a program on the robot says: the lines of its log that begin with SAY. Runs on the Mac.
 
 speak.py "ssh orangepi@ADDRESS" LOG    until the program has written "end:"; LOG is the full path on the robot
+speak.py -                             the same from the standard input: race.sh gives it what ssh -t brings
 speak.py --print LOCAL_LOG             only print the phrases of an old log
 It sends nothing to the robot, so the drive does not depend on the voice.
 """
@@ -61,6 +62,17 @@ def main():
                 print(("! " if said[1] else "  ") + said[0])
         return
     voice = Voice()
+    if sys.argv[1] == "-":
+        try:
+            for line in sys.stdin:
+                line = line.rstrip()
+                if said := phrase(line):
+                    voice.add(*said)
+                # ssh -t leaves the terminal raw, so a new line needs its \r
+                print(">>> " + said[0] if said else line, end="\r\n", flush=True)
+        finally:
+            voice.close()
+        return
     log = subprocess.Popen([*shlex.split(sys.argv[1]), f"tail -n +1 -F {shlex.quote(sys.argv[2])} 2>/dev/null"], stdout=subprocess.PIPE, text=True, encoding="utf-8")
     try:
         for line in log.stdout:

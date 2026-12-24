@@ -9,9 +9,10 @@ import numpy as np
 # Where no echo comes back, the lidar of the robot gives no range (NaN). Far walls, windows and open
 # doors do that, and it is no danger by itself: near things do answer. Measured on the robot on
 # 24 December 2026: no near thing had a hole wider than 6 degrees, not even a hand 4 cm from the
-# lidar. The gaps towards the far walls of the hall were up to 20 degrees wide, and a third of all
-# rays was missing. Only a much greater loss tells that the lidar is covered or broken.
-MAX_BLIND_ARC_RAD = math.radians(90)
+# lidar. The gaps towards the far walls of the hall were up to 34 degrees wide in 5505 scans of
+# three drives, and a third of all rays was missing. A wider gap in the direction of travel tells
+# that the lidar is covered or broken there.
+MAX_BLIND_ARC_RAD = math.radians(45)
 MIN_USABLE_SHARE = .25
 # The gaps are judged this far to each side of the direction of travel, seen from the lidar. The
 # nose sweeps nothing beyond 50 degrees, and the blocks, the parking cells and the arm of the

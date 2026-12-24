@@ -1,6 +1,7 @@
 import importlib.util
 import math
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 from launch import LaunchContext
@@ -10,7 +11,8 @@ import pytest
 from sensor_msgs.msg import Image, Imu, LaserScan
 
 from autorace_lane.check_robocar_sensors import (
-    CAMERA_MAX_AGE_NS, COMMAND_TYPE, SCAN_MAX_AGE_NS, SensorCheck, camera, command_path, imu, scan,
+    CAMERA_MAX_AGE_NS, COMMAND_TYPE, COMMANDERS, SCAN_MAX_AGE_NS, SensorCheck, camera,
+    command_path, imu, scan,
 )
 from gap_scan import scan_with_gap
 
@@ -31,6 +33,7 @@ def test_camera_stream_must_remain_fresh_at_the_end_of_the_check():
         check.receive(sample_camera(stamp), camera, stamp + 10 * MS)
 
     assert check.summary(1210 * MS)["pass"]
+    assert check.summary(1210 * MS)["oldest_ms"] == 110
     summary = check.summary(1200 * MS + CAMERA_MAX_AGE_NS + 1)
     assert not summary["pass"]
     assert summary["stale"] == 0
@@ -46,6 +49,20 @@ def test_clock_offset_is_reported_even_if_the_latest_frame_is_fresh():
     assert not summary["pass"]
     assert summary["stale"] == summary["future"] == 1
     assert summary["latest_age_ms"] == 20
+
+
+@pytest.mark.parametrize("pause_ms, passes", [(300, True), (380, True), (400, False), (900, False)])
+def test_stream_with_pauses_that_would_stop_the_robot_does_not_pass(pause_ms, passes):
+    check = SensorCheck(CAMERA_MAX_AGE_NS)
+    stamp = 1000 * MS
+    for step_ms in (33, 33, pause_ms, 33, 33):
+        check.receive(sample_camera(stamp), camera, stamp + 10 * MS)
+        stamp += step_ms * MS
+    summary = check.summary(stamp)
+    assert summary["stale"] == 0
+    assert summary["pass"] is passes
+    assert summary["oldest_ms"] == pause_ms + 10  # each picture comes 10 ms after its stamp
+    assert summary["age_limit_ms"] == 400
 
 
 def test_incomplete_image_data_is_invalid():
@@ -64,8 +81,9 @@ def test_lidar_distinguishes_no_hits_from_invalid_readings():
 
 @pytest.mark.parametrize("towards, width, no_return, passes", [
     (0, 100, math.inf, True), (0, 100, math.nan, False),  # Gazebo and RPLIDAR; STL-19P, covered
+    (0, 80, math.nan, False), (0, 47, math.nan, False), (0, 43, math.nan, True),
     (180, 100, math.nan, False),  # the robot has to back out of the parking cell
-    (0, 20, math.nan, True), (-115, 23, math.nan, True),  # far walls, measured on the robot
+    (0, 34, math.nan, True), (-115, 23, math.nan, True),  # far walls, measured on the robot
 ])
 def test_lidar_check_refuses_what_the_controller_refuses(towards, width, no_return, passes):
     msg = scan_with_gap(towards, width, no_return=no_return)
@@ -145,17 +163,41 @@ def test_recording_names_topics_the_way_each_distro_accepts(monkeypatch):
     assert humble == [word for word in words if word != "--topics"]
 
 
-def test_command_path_requires_a_stamped_subscriber_and_at_most_one_publisher():
-    def endpoint(name, topic_type=COMMAND_TYPE):
-        return SimpleNamespace(node_namespace="/", node_name=name, topic_type=topic_type)
+def endpoint(name, topic_type=COMMAND_TYPE):
+    return SimpleNamespace(node_namespace="/", node_name=name, topic_type=topic_type)
 
-    runtime = endpoint("robocar_runtime")
-    session = endpoint("cmd_session")
-    assert command_path([], [runtime])["pass"]
-    assert command_path([session], [runtime])["pass"]
-    assert not command_path([session, endpoint("teleop")], [runtime])["pass"]
-    assert not command_path([session], [endpoint("twist_only", "geometry_msgs/msg/Twist")])["pass"]
-    # A recorder or "ros2 topic echo" listens to /cmd_vel but does not drive.
-    listeners = [endpoint("rosbag2_recorder"), endpoint("_ros2cli_4242"), endpoint("run_log")]
-    assert not command_path([session], listeners)["pass"]
-    assert command_path([session], [*listeners, runtime])["pass"]
+
+RUNTIME, SESSION = endpoint("robocar_runtime"), endpoint("cmd_session")
+# A recorder or "ros2 topic echo" listens to /cmd_vel but does not drive.
+LISTENERS = [endpoint("rosbag2_recorder"), endpoint("_ros2cli_4242"), endpoint("run_log")]
+TWIST = "geometry_msgs/msg/Twist"
+
+
+@pytest.mark.parametrize("publishers, subscribers, problems", [
+    ([], [RUNTIME], []),
+    ([SESSION], [RUNTIME], []),
+    ([SESSION], [*LISTENERS, RUNTIME], []),
+    ([endpoint("autorace_lap")], [endpoint("cmd_vel_adapter")], []),  # the simulator
+    ([SESSION], LISTENERS, ["no_receiver"]),
+    ([SESSION], [endpoint("robocar_runtime", TWIST)], ["no_receiver"]),
+    ([SESSION], [RUNTIME, RUNTIME], ["several_receivers"]),
+    ([SESSION], [RUNTIME, endpoint("cmd_vel_adapter")], ["several_receivers"]),
+    ([endpoint("teleop")], [RUNTIME], ["unknown_publisher"]),
+    ([SESSION, SESSION], [RUNTIME], ["several_publishers"]),
+    ([SESSION, endpoint("teleop")], [RUNTIME], ["several_publishers", "unknown_publisher"]),
+    ([endpoint("cmd_session", TWIST)], [RUNTIME], ["wrong_type"]),
+])
+def test_one_node_of_ours_sends_commands_and_one_carries_them_out(
+        publishers, subscribers, problems):
+    report = command_path(publishers, subscribers)
+    assert report["problems"] == problems
+    assert report["pass"] is (not problems)
+
+
+def test_every_node_that_sends_commands_is_known():
+    """A controller that is missing in the list would be refused on the robot."""
+    sources = Path(__file__).resolve().parents[1] / "autorace_lane"
+    senders = {re.search(r'super\(\).__init__\("(\w+)"', text).group(1)
+               for text in map(Path.read_text, sources.glob("*.py"))
+               if re.search(r'create_publisher\(\w+, "/cmd_vel",', text)}
+    assert senders == set(COMMANDERS)

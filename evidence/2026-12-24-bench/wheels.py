@@ -3,6 +3,7 @@
 Without --go nothing is armed or moved: the commands go to a topic that nobody reads.
 """
 import argparse
+import signal
 import time
 
 from ardupilot_msgs.msg import Status
@@ -12,21 +13,47 @@ from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from std_srvs.srv import SetBool, Trigger
 
 HOLD, GUIDED = 4, 15
 SPEED = .10  # m/s
+ALARM = "Моторы не выключились. Удержите кнопку, пока она не замигает."
 STEPS = (("forward", 1, 0., 10.), ("back", -1, 0., 10.), ("turn left", 0, .30, 4.), ("turn right", 0, -.30, 4.))
+
+
+SIGNALS = signal.SIGINT, signal.SIGTERM, signal.SIGHUP
+caught = []
 
 
 class Stop(Exception):
     pass
 
 
+def init():
+    """rclpy.init() for a program that switches the motors on.
+
+    By default Ctrl+C, kill and a closed window shut ROS down at once, and nothing can switch the motors off any more.
+    Here they raise KeyboardInterrupt in spin() and wait(), where no message is half read.
+    """
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    for number in SIGNALS:
+        if signal.getsignal(number) != signal.SIG_IGN:  # set by nohup
+            signal.signal(number, lambda n, _: caught.append(signal.Signals(n).name))
+
+
+def ignore_signals():
+    """Nothing may interrupt the switching off."""
+    for number in SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    caught.clear()
+
+
 class Wheels(Node):
     def __init__(self, go):
         super().__init__("wheel_test")
         self.go, self.status, self.status_at, self.odom = go, None, 0., []
+        self.released = False  # Safety; a disarmed Pixhawk does not tell it, so this is what it told last
         self.too_fast = .25  # m/s
         self.out = self.create_publisher(TwistStamped, "/cmd_vel" if go else "/wheel_test_rehearsal", 1)
         self.create_subscription(Status, "/ap/status", self.on_status, qos_profile_sensor_data)
@@ -38,25 +65,36 @@ class Wheels(Node):
 
     def on_status(self, msg):
         self.status, self.status_at = msg, time.monotonic()
+        if msg.armed:
+            self.released = msg.flying
+
+    def say(self, text, at_once=False):
+        """A line that speak.py reads aloud on the Mac; at_once cuts off what is being said."""
+        print(f"{'SAY!' if at_once else 'SAY'} {text}", flush=True)
+
+    def spin_once(self, seconds):
+        rclpy.spin_once(self, timeout_sec=min(seconds, .1))
+        if caught:
+            raise KeyboardInterrupt(caught[0])
 
     def spin(self, seconds):
         end = time.monotonic() + seconds
         while (left := end - time.monotonic()) > 0:
-            rclpy.spin_once(self, timeout_sec=left)
+            self.spin_once(left)
 
     def wait(self, test, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if self.status is not None and test():
                 return True
-            rclpy.spin_once(self, timeout_sec=.05)
+            self.spin_once(.05)
         return False
 
-    def call(self, client, request):
-        if not client.wait_for_service(timeout_sec=3.):
+    def call(self, client, request, seconds=3.):
+        if not client.wait_for_service(timeout_sec=seconds):
             raise Stop(f"{client.srv_name} is not available")
         future = client.call_async(request)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=3.)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=seconds)
         if not future.done():
             raise Stop(f"{client.srv_name} did not answer")
         return future.result()
@@ -64,6 +102,38 @@ class Wheels(Node):
     def set_mode(self, mode):
         if not self.call(self.mode, ModeSwitch.Request(mode=mode)).status or not self.wait(lambda: self.status.mode == mode, 2.):
             raise Stop(f"mode {mode} was not reached, the mode is {self.status.mode}")
+
+    def switch_off(self, seconds=20.):
+        """Disarm and return True once the Pixhawk itself has reported that the motors are off.
+
+        Its answer to the request proves nothing: it may be a refusal, or get lost. Until the report comes, the person at
+        Safety is asked to stop the motors, and the request is repeated.
+        """
+        def attempt(name, act):
+            try:
+                return act()
+            except Exception as error:  # a broken callback must not keep the motors on either
+                print(f"{name} FAILED: {error}", flush=True)
+
+        end, alarm_at = time.monotonic() + seconds, 0.
+        while True:
+            for _ in range(3):
+                attempt("the zero command", lambda: (self.send(0., 0.), self.spin(.05)))
+            asked = time.monotonic()
+            attempt("DISARM", lambda: self.call(self.arm, ArmMotors.Request(arm=False), 1.5))
+            off = attempt("the report of the Pixhawk", lambda: self.wait(
+                lambda: self.status_at > asked and not self.status.armed, 1.5))
+            if not off and time.monotonic() > alarm_at:
+                alarm_at = time.monotonic() + 8.
+                self.say(ALARM, at_once=True)
+            attempt("Hold", lambda: self.set_mode(HOLD))
+            if off or time.monotonic() > end:
+                return bool(off)
+
+    def end_line(self, off=True):
+        """The last line of every program; report.py and speak.py look for it."""
+        state = "no status" if self.status is None else f"armed={self.status.armed} mode={self.status.mode}"
+        return f"end: {state}" + ("" if off else ", THE MOTORS MAY STILL BE ON")
 
     def send(self, v, w):
         msg = TwistStamped()
@@ -117,10 +187,10 @@ def main():
     if not 0 < args.speed <= .30:
         parser.error("the speed must be above 0 and at most 0.30 m/s")
     go = args.go
-    rclpy.init()
+    init()
     node = Wheels(go)
     node.too_fast = max(node.too_fast, args.speed + .10)
-    ours = False  # only what this script armed is disarmed by it
+    ours, clean, off = False, False, True  # only what this script armed is disarmed by it
     try:
         if not node.wait(lambda: True, 5.):
             raise Stop("no /ap/status")
@@ -150,24 +220,18 @@ def main():
             node.spin(8.)
         for name, way, w, seconds in STEPS:
             node.drive(name, way * args.speed, w, seconds)
-        print("ALL STEPS DONE", flush=True)
+        clean = True
     except (Stop, KeyboardInterrupt) as reason:
         print("STOP:", reason, flush=True)
     finally:
+        ignore_signals()
         if ours:
-            for _ in range(3):
-                node.send(0., 0.)
-                node.spin(.05)
-            for name, client, request in (("DISARM", node.arm, ArmMotors.Request(arm=False)),
-                                          ("Hold", node.mode, ModeSwitch.Request(mode=HOLD))):
-                try:
-                    node.call(client, request)
-                except BaseException as error:
-                    print(f"{name} FAILED, press Safety: {error}", flush=True)
-            node.spin(1.)
-        if node.status is not None:
-            print(f"end: armed={node.status.armed} mode={node.status.mode}", flush=True)
+            off = node.switch_off()
+        if clean and off:
+            print("ALL STEPS DONE", flush=True)
+        print(node.end_line(off), flush=True)
+    return 0 if clean and off else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

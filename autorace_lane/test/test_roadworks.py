@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 
 from autorace_lane.roadworks import (
-    RoadworksConfig, first_block_side, in_the_way, laser_points, obstacle_in_sweep, path_at,
-    steering,
+    BODY_OUTLINE_M, RoadworksConfig, first_block_side, in_the_way, laser_points,
+    obstacle_in_sweep, path_at, steering, to_local,
 )
 
 
@@ -78,6 +78,42 @@ def test_robot_may_back_away_from_a_block_that_it_almost_touches():
         assert not in_the_way(np.array(near * 3), -.06, 0.)
     assert in_the_way(np.array(behind * 3), -.06, 0.)
     assert in_the_way(np.array([(-.10, .095)]), -.06, 0.)  # inside the body
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_robot_that_backs_away_does_not_press_on_what_stands_beside_it(side):
+    at_the_tail = np.array([(-.150 - .005 * k, side * .1125) for k in range(4)])  # 2 mm off
+    assert in_the_way(at_the_tail, -.06, -side * .30)  # the tail swings towards it
+    assert not in_the_way(at_the_tail, -.06, side * .30)
+    assert not in_the_way(at_the_tail, -.06, 0.)
+    at_the_nose = at_the_tail + (.19, 0.)
+    assert in_the_way(at_the_nose, -.06, side * .30)
+    assert not in_the_way(at_the_nose, -.06, -side * .30)
+    # What touches it already may go on touching it, but not go deeper.
+    pressed = at_the_tail - (0., side * .004)
+    assert not in_the_way(pressed, -.06, 0.)
+    assert in_the_way(pressed, -.06, -side * .30)
+
+
+@pytest.mark.parametrize("linear, angular", [(-.06, .30), (-.06, .15), (-.10, .30), (-.15, .30)])
+def test_block_beside_a_backing_robot_is_hardly_touched(linear, angular):
+    rear, front, half_width = BODY_OUTLINE_M
+    deepest = 0.
+    for corner in np.arange(-.26, .10, .02):
+        for gap in (.0005, .0035, .0065, .0095):
+            for side in (1, -1):
+                wall = side * (half_width + gap)
+                block = np.array([(corner + .005 * k, wall) for k in range(18)]
+                                 + [(corner, wall + side * .005 * k) for k in range(1, 30)])
+                for _ in range(60):
+                    if in_the_way(block, linear, angular):
+                        break
+                    turn = angular * .05
+                    block = to_local(block, linear * .05, linear * .05 * turn / 2, turn)
+                    x, y = block.T
+                    inside = np.minimum(np.minimum(x - rear, front - x), half_width - abs(y))
+                    deepest = max(deepest, inside.max())
+    assert deepest < .005  # it was 10 mm while only the core of the robot counted
 
 
 @pytest.mark.parametrize("speed", [.075, -.06])

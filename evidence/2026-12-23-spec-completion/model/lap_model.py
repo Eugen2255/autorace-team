@@ -5,6 +5,7 @@ lap_model.py late                 laps with odometry that comes up to 250 ms lat
 lap_model.py roadworks RUNS [M]   random passages; the blocks are up to M metres off (default 0)
 lap_model.py camera               laps with a camera that is not where the settings say
 lap_model.py odometry             laps with a wrong wheel size and without the block correction
+lap_model.py blind                laps with a camera that falls silent for a while at every stage
 
 The robot drives as commanded, within the limits of the runtime. The camera picture is drawn
 and goes through the real detector, the lidar rays are traced. cmd_session is not here: every
@@ -36,7 +37,7 @@ from autorace_lane.lap_node import SPEED, LapController
 from autorace_lane.lap_paths import GATE, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
 from autorace_lane.roadworks import RoadworksConfig
-from autorace_lane.section_sensors import LaserObservation, PlanarPose, SectionSensors
+from autorace_lane.section_sensors import PlanarPose, SectionSensors
 from autorace_lane.start_brake import StartBrakeConfig
 from autorace_lane.watchdog import LaneSample
 
@@ -66,6 +67,7 @@ COURSE = Limits(.10, .30, .25, .75)
 @dataclass(frozen=True)
 class Trial:
     limits: Limits = RAISED
+    max_turn_rps: float = .80  # what the controller is told about the limits, as in Gazebo
     first_side: int = 1  # 1 left, -1 right
     occupied_cell: int = 1  # 0 left, 1 right
     moved: tuple = ((0., 0.),) * 3  # blocks of the roadworks
@@ -76,6 +78,7 @@ class Trial:
     correct_by_blocks: bool = True
     settings: CameraModel = CameraModel()  # what the nodes are told about the camera
     camera_left_m: float = 0.  # the camera stands so much farther to the left than in Gazebo
+    blind_s: float = 0.  # a second after the beginning of every stage the camera fails for so long
     place: tuple = START
     section: str = "start"
     error: tuple = (0., 0., 0.)  # of the place the robot believes in
@@ -86,6 +89,17 @@ class Trial:
 def advance(pose, linear, angular):
     heading = pose[2] + angular / 2
     pose += (linear * math.cos(heading), linear * math.sin(heading), angular)
+
+
+def overlap(one, other):
+    """How deep two rectangles reach into each other, in metres; not above zero if they are apart."""
+    depth = math.inf
+    for corners in (one, other):
+        for side in np.diff(corners[:3], axis=0):
+            axis = side / math.hypot(*side)
+            a, b = one @ axis, other @ axis
+            depth = min(depth, a.max() - b.min(), b.max() - a.min())
+    return depth
 
 
 class Model:
@@ -99,12 +113,15 @@ class Model:
         self.pose, self.odometry = np.array(trial.place, float), np.zeros(3)
         self.velocity = np.zeros(2)
         self.commands = deque([(0., 0.)] * trial.command_delay)
-        self.waiting = deque()  # odometry and scans on their way
+        self.waiting = deque()  # odometry on its way
+        self.stage_since, self.blind_from = {}, None
         self.half_width = None
         self.fixed = [*track.blocks(trial.first_side, trial.moved),
                       track.parking_marker(trial.occupied_cell), track.SIGN]
         self.node = self.controller()
-        self.result = {"contact": None, "lane_cm": 99., "stops": 0, "retreats": 0}
+        self.result = {"contact": None, "contact_mm": 0., "lane_cm": 99., "stops": 0, "retreats": 0}
+        if trial.blind_s:
+            self.result.update(failures=0, blind_cm=0.)
 
     @property
     def seconds(self):
@@ -135,6 +152,8 @@ class Model:
                       "to_parking": "parking", "to_gate": "gate"}
         node.forget_lane()
         node.switch = SimpleNamespace(take_end=lambda: False)
+        node.start_place, node.speed = START, dict(SPEED)
+        node.max_turn_rps = self.trial.max_turn_rps
         node.last_time = 0
         node.new_lap()
         node.get_logger = lambda: SimpleNamespace(info=self.log, warning=self.log, error=self.log)
@@ -180,26 +199,40 @@ class Model:
     def sense(self, step, boxes):
         sensors, stamp = self.node.sensors, self.time_ns - 20_000_000
         x, y, yaw = self.odometry
-        self.waiting.append(("pose", stamp, (x, y, math.remainder(yaw, math.tau))))
+        self.waiting.append((stamp, x, y, math.remainder(yaw, math.tau)))
+        while self.waiting and self.waiting[0][0] <= self.time_ns - self.trial.late_s * 1e9:
+            taken, *pose = self.waiting.popleft()
+            sensors.odometry.append(PlanarPose(taken, self.time_ns, *pose))
         if step % 2 == 0:
             points = track.lidar_points(self.pose, boxes, .006, self.random)
-            self.waiting.append(("scan", stamp, track.rotated(points, yaw) + (x, y)))
-        while self.waiting and self.waiting[0][1] <= self.time_ns - self.trial.late_s * 1e9:
-            kind, taken, value = self.waiting.popleft()
-            if kind == "pose":
-                sensors.odometry.append(PlanarPose(taken, self.time_ns, *value))
-            else:
-                sensors.scan = LaserObservation(taken, self.time_ns, value)
-        if step % round(PICTURE_S / STEP_S) == 0 and self.camera_is_used():
-            aside = track.rotated(np.array([[0., self.trial.camera_left_m]]), self.pose[2])[0]
-            self.see(self.track.camera_picture(self.pose + (*aside, 0.), boxes), stamp)
+            sensors.late_scans.append((stamp, points, True))
+        while sensors.late_scans and sensors.place_scan(*sensors.late_scans[0]):
+            sensors.late_scans.popleft()
+        if step % round(PICTURE_S / STEP_S) == 0 and self.camera_works():
+            sensors.frame = LaneSample(stamp, self.time_ns, True)
+            if self.camera_is_used():
+                aside = track.rotated(np.array([[0., self.trial.camera_left_m]]), self.pose[2])[0]
+                self.see(self.track.camera_picture(self.pose + (*aside, 0.), boxes), stamp)
 
     def camera_is_used(self):
         return self.node.phase not in ("roadworks", "to_parking", "finished")
 
+    def camera_works(self):
+        """Whether the camera gives this picture; note how far the robot drives without any."""
+        begin = 1. + self.stage_since.setdefault(self.node.stage(), self.seconds)
+        works = not begin <= self.seconds < begin + self.trial.blind_s
+        if works:
+            self.blind_from = None
+        elif self.blind_from is None:
+            self.blind_from = self.pose[:2].copy()
+            self.result["failures"] += 1
+        else:
+            driven = 100 * math.dist(self.pose[:2], self.blind_from)
+            self.result["blind_cm"] = max(self.result["blind_cm"], round(driven, 1))
+        return works
+
     def see(self, picture, stamp):
         node = self.node
-        node.sensors.frame = LaneSample(stamp, self.time_ns, True)
         node.sensors.camera = SimpleNamespace(width=640, height=480)
         node.sensors.pictures.append((stamp, picture))
         if node.phase not in ("to_bumps", "bumps", "to_roadworks", "to_gate", "gate"):
@@ -216,15 +249,16 @@ class Model:
         body = np.stack(np.meshgrid(along, across), axis=-1).reshape(-1, 2)
         clearance = self.track.lane_clearance(track.rotated(body, self.pose[2]) + self.pose[:2])
         self.result["lane_cm"] = min(self.result["lane_cm"], round(100 * clearance, 1))
+        (tail, nose), (right, left) = BODY
+        outline = track.rotated(np.array([(tail, right), (nose, right), (nose, left), (tail, left)]),
+                                self.pose[2]) + self.pose[:2]
         for box in boxes:
             if box is track.SIGN or box.bottom > .12:
                 continue  # the sign hangs beside the lane, the raised flag over the robot
-            corners = box.corners()
-            points = np.vstack((corners, (corners + np.roll(corners, 1, axis=0)) / 2))
-            x, y = track.rotated(points - self.pose[:2], -self.pose[2]).T
-            touches = (BODY[0][0] < x) & (x < BODY[0][1]) & (abs(y) < BODY[1][1])
-            if touches.any() and self.result["contact"] is None:
+            depth = round(1000 * overlap(outline, box.corners()), 1)
+            if depth > 0. and self.result["contact"] is None:
                 self.result["contact"] = f"{self.node.stage()} at {self.seconds:.1f} s"
+            self.result["contact_mm"] = max(self.result["contact_mm"], depth)
 
     def run(self, limit_s=420.):
         node, arm_stop, moving, still = self.node, None, 0., 0.
@@ -295,10 +329,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("experiment",
-                        choices=("laps", "late", "roadworks", "camera", "odometry"))
+                        choices=("laps", "late", "roadworks", "camera", "odometry", "blind"))
     parser.add_argument("runs", type=int, nargs="?", default=50)
     parser.add_argument("off_m", type=float, nargs="?", default=0.)
     parser.add_argument("--processes", type=int, default=4)
+    parser.add_argument("--seen", action="store_true",
+                        help="drive the way between the blocks that the lidar sees, as on the robot")
     args = parser.parse_args()
     layouts = [Trial(first_side=side, occupied_cell=cell) for side in (1, -1) for cell in (0, 1)]
     if args.experiment == "laps":
@@ -310,8 +346,12 @@ def main():
     elif args.experiment == "odometry":
         trials = [replace(t, late_s=.05, scale=scale, correct_by_blocks=False)
                   for scale in (.95, .98, .99, 1.01, 1.02) for t in layouts[1:3]]
+    elif args.experiment == "blind":
+        trials = [replace(t, late_s=.05, blind_s=seconds) for seconds in (.3, 1., 3., 10.)
+                  for t in layouts[1:3]]
     else:
-        trials = [random_roadworks(seed, args.off_m) for seed in range(args.runs)]
+        trials = [replace(random_roadworks(seed, args.off_m), correct_by_blocks=not args.seen)
+                  for seed in range(args.runs)]
     kinds = Counter()
     with Pool(args.processes) as pool:
         for trial, result in zip(trials, pool.imap(one, trials)):

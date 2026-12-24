@@ -1,15 +1,13 @@
 import math
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
-from geometry_msgs.msg import TransformStamped
-from nav_msgs.msg import Odometry
 from rclpy.time import Time
 from sensor_msgs.msg import Image, Imu
 
-from autorace_lane.section_sensors import SectionSensors, imu_heading
+from autorace_lane.section_sensors import imu_heading
 from gap_scan import scan_with_gap
+from sensor_messages import odometry, picture, sensors_without_ros, stamped
 
 
 MS = 1_000_000
@@ -17,24 +15,8 @@ NOW = 100_000 * MS
 
 
 def make_sensors(use_imu_heading):
-    sensors = SectionSensors.__new__(SectionSensors)
-    sensors.use_imu_heading = use_imu_heading
-    sensors.steady = sensors.clock = SimpleNamespace(now=lambda: Time(nanoseconds=NOW))
-    sensors.logger = Mock()
-    sensors.clear()
-    return sensors
-
-
-def stamped(msg, stamp):
-    msg.header.stamp = Time(nanoseconds=stamp).to_msg()
-    return msg
-
-
-def odometry(stamp, x, y, yaw):
-    msg = stamped(Odometry(), stamp)
-    msg.pose.pose.position.x, msg.pose.pose.position.y = x, y
-    msg.pose.pose.orientation.z, msg.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
-    return msg
+    clock = SimpleNamespace(now=lambda: Time(nanoseconds=NOW))
+    return sensors_without_ros(clock, use_imu_heading)
 
 
 def autopilot_imu(yaw):
@@ -46,22 +28,46 @@ def autopilot_imu(yaw):
     return msg
 
 
-@pytest.mark.parametrize("size, usable", [(12, True), (11, False), (1, False), (0, False)])
-def test_incomplete_frame_is_not_usable(size, usable):
-    sensors = make_sensors(False)
-    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * size)
-    sensors.on_image(stamped(frame, NOW - 10 * MS))
-    assert sensors.frame.valid is usable
+def half_a_picture(stamp):
+    msg = picture(stamp)
+    msg.data = msg.data[:len(msg.data) // 2]
+    return msg
 
 
-def test_unreadable_frame_stops_the_robot_until_the_next_one():
+BAD_PICTURES = pytest.mark.parametrize("bad, reason", [
+    (lambda stamp: picture(stamp, covered=True), "camera_covered"),
+    (half_a_picture, "incomplete_frame"), (lambda stamp: stamped(Image(), stamp), "incomplete_frame"),
+])
+
+
+@BAD_PICTURES
+def test_robot_stands_while_the_camera_gives_no_picture_to_drive_by(bad, reason):
     sensors = make_sensors(False)
-    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
-    sensors.on_image(stamped(frame, NOW - 60 * MS))
-    sensors.reject_frame()
-    assert sensors.readiness(NOW, NOW) == "lane_lost"
-    sensors.on_image(stamped(frame, NOW - 10 * MS))
-    assert sensors.readiness(NOW, NOW) == "scan_unavailable"  # the frame itself is fine again
+    sensors.on_image(bad(NOW - 10 * MS))
+    assert sensors.readiness(NOW, NOW) == reason
+    assert (sensors.camera, sensors.frame, len(sensors.pictures)) == (None, None, 0)
+    sensors.on_image(picture(NOW - 5 * MS))
+    assert sensors.readiness(NOW, NOW) == "scan_unavailable"  # the camera itself is fine again
+
+
+@BAD_PICTURES
+def test_one_bad_picture_does_not_stop_the_robot_but_a_row_of_them_does(bad, reason):
+    sensors = sensors_with_a_good_scan()  # its picture is 10 ms old
+    good = sensors.camera
+    for age in (5, 1):
+        sensors.on_image(bad(NOW - age * MS))
+    assert sensors.readiness(NOW, NOW) is None
+    # Nobody may look at a bad picture: without a flag in it the barrier seems to be open.
+    assert sensors.camera is good and [msg for _, msg in sensors.pictures] == [good]
+    assert sensors.camera_problem(NOW + 391 * MS, NOW) == reason
+
+
+def test_robot_stops_when_the_camera_falls_silent():
+    sensors = sensors_with_a_good_scan()  # its picture is 10 ms old
+    assert sensors.camera_problem(NOW + 390 * MS, NOW + 390 * MS) is None
+    assert sensors.camera_problem(NOW + 391 * MS, NOW + 391 * MS) == "stale_frame"
+    assert sensors.readiness(NOW + 391 * MS, NOW + 391 * MS) == "stale_frame"
+    assert sensors.camera_problem(NOW, NOW + 701 * MS) == "camera_silent"  # its clock stands
 
 
 @pytest.mark.parametrize("yaw", [0., math.pi / 6, math.pi / 2, math.pi])
@@ -106,11 +112,7 @@ def test_odometry_restart_keeps_position_and_heading_without_imu():
 
 def sensors_with_a_good_scan():
     sensors = make_sensors(False)
-    mount = TransformStamped()
-    mount.transform.rotation.w = 1.
-    sensors.tf = Mock(lookup_transform=Mock(return_value=mount))
-    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
-    sensors.on_image(stamped(frame, NOW - 10 * MS))
+    sensors.on_image(picture(NOW - 10 * MS))
     sensors.on_odom(odometry(NOW - 250 * MS, 0., 0., 0.))
     sensors.on_scan(laser_scan(NOW - 240 * MS))
     assert sensors.readiness(NOW, NOW) is None
@@ -158,18 +160,46 @@ def test_late_odometry_keeps_the_previous_scan_until_it_is_too_old():
     assert sensors.readiness(later, later) is None
 
 
+def test_obstacle_in_a_scan_that_waits_for_its_pose_is_seen_at_once():
+    sensors = sensors_with_a_good_scan()
+    for age in (210, 170, 130):  # 0.25 m/s since the pose that is 250 ms old
+        sensors.on_odom(odometry(NOW - age * MS, .25 * (250 - age) / 1000, 0., 0.))
+    here = sensors.pose_now(NOW)
+    assert here.x == pytest.approx(.0625, abs=.001)
+    assert abs(sensors.points_around(here)).max() > 1.9  # only the walls 2 m away
+    before = sensors.scan
+    scan = laser_scan(NOW - 40 * MS)
+    scan.ranges[180] = .50  # straight ahead: the ray array begins behind the robot
+    sensors.on_scan(scan)
+    assert sensors.scan is before  # the sections wait for the odometry
+    ahead, = [x for x, y in sensors.points_around(here) if abs(y) < .01 and 0. < x < 1.]
+    assert ahead == pytest.approx(.49, abs=.001)  # the robot has driven 1 cm since then
+    sensors.on_odom(odometry(NOW - 40 * MS, .0525, 0., 0.))
+    assert sensors.scan.stamp == NOW - 40 * MS
+    ahead, = [x for x, y in sensors.points_around(sensors.odometry[-1])
+              if abs(y) < .01 and 0. < x < 1.]
+    assert ahead == pytest.approx(.50, abs=.001)
+
+
+def test_gap_behind_counts_before_the_pose_of_its_scan_is_known():
+    sensors = sensors_with_a_good_scan()
+    sensors.on_scan(laser_scan(NOW - 20 * MS, blind_deg=100, towards_deg=180))
+    assert sensors.scan.stamp != NOW - 20 * MS
+    assert not sensors.shows_the_way(-.06, 0.)
+    assert sensors.shows_the_way(.10, 0.)
+
+
 @pytest.mark.parametrize("late_ms", [250, 298])
 def test_odometry_that_is_always_late_still_places_scans_and_pictures(late_ms):
     """Scans and pictures come at once, the odometry so long after the time of its stamp."""
     sensors = sensors_with_a_good_scan()
-    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
     seen = scans = last = 0
     for step in range(1, 41):  # 50 Hz
         now = NOW + 20 * step * MS
         sensors.steady = sensors.clock = SimpleNamespace(now=lambda now=now: Time(nanoseconds=now))
         if step % 5 == 0:
             sensors.on_scan(laser_scan(now))
-            sensors.on_image(stamped(frame, now))
+            sensors.on_image(picture(now))
         before = sensors.scan.stamp
         sensors.on_odom(odometry(now - late_ms * MS, .001 * step, 0., 0.))
         scans += sensors.scan.stamp != before
@@ -177,20 +207,13 @@ def test_odometry_that_is_always_late_still_places_scans_and_pictures(late_ms):
             # The control tick may come just before the next sample too.
             assert sensors.readiness(now, now) is None
             assert sensors.readiness(now + 19 * MS, now + 19 * MS) is None
-        picture = sensors.picture(last, now)
-        if picture is not None:
-            last, _, pose = picture
+        sample = sensors.picture(last, now)
+        if sample is not None:
+            last, _, pose = sample
             seen += 1
             assert abs(pose.stamp - last) <= 40 * MS
     assert seen >= 6
     assert scans >= 5
-
-
-def test_camera_fault_matters_only_where_the_camera_is_used():
-    sensors = sensors_with_a_good_scan()
-    sensors.reject_frame()
-    assert sensors.readiness(NOW, NOW) == "lane_lost"
-    assert sensors.readiness(NOW, NOW, camera=False) is None
 
 
 @pytest.mark.parametrize("gap_ms, step_m, travelled", [
@@ -235,11 +258,12 @@ def test_far_walls_do_not_stop_the_robot():
     assert sensors.readiness(NOW, NOW) is None
 
 
-def test_blind_scan_stops_the_robot_at_once():
+@pytest.mark.parametrize("blind_deg, stops", [(34, False), (43, False), (47, True), (100, True)])
+def test_blind_scan_stops_the_robot_at_once(blind_deg, stops):
     sensors = sensors_with_a_good_scan()
     sensors.on_odom(odometry(NOW - 110 * MS, 0., 0., 0.))
-    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=100))
-    assert sensors.readiness(NOW, NOW) == "scan_unavailable"
+    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=blind_deg))
+    assert sensors.readiness(NOW, NOW) == ("scan_unavailable" if stops else None)
 
 
 def test_blind_scan_stops_the_robot_before_its_pose_is_known():
@@ -296,19 +320,18 @@ def test_scan_that_does_not_cover_a_sector_is_blind_there():
 def test_fast_camera_and_late_odometry_still_give_pictures():
     """30 frames a second, and the odometry comes 285 ms late."""
     sensors = sensors_with_a_good_scan()
-    frame = Image(width=2, height=2, step=6, encoding="rgb8", data=[0] * 12)
     seen = last = 0
     for step in range(1, 1001):
         now = NOW + step * MS
         sensors.steady = sensors.clock = SimpleNamespace(now=lambda now=now: Time(nanoseconds=now))
         if step % 33 == 0:
-            sensors.on_image(stamped(frame, now))
+            sensors.on_image(picture(now))
         if step % 20 == 0:
             sensors.on_odom(odometry(now - 285 * MS, .001 * step, 0., 0.))
         if step % 50 == 0:
-            picture = sensors.picture(last, now)
-            if picture is not None:
-                last, seen = picture[0], seen + 1
+            sample = sensors.picture(last, now)
+            if sample is not None:
+                last, seen = sample[0], seen + 1
     assert seen > 10
 
 

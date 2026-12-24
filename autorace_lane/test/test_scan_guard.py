@@ -25,14 +25,14 @@ def test_reversed_mount_uses_front_rays_across_both_scan_edges():
     (0.30, pytest.approx(0.30)),
 ])
 def test_front_range_tells_far_from_too_near(distance, expected):
-    scan, _ = front_scan(distance)
-    assert forward_range(scan, 0.0, math.radians(25)) == expected
+    scan, _ = front_scan(distance, half_angle_deg=20)
+    assert forward_range(scan, 0.0, math.radians(20)) == expected
 
 
-def front_scan(front_range, rays=720):
+def front_scan(front_range, rays=720, half_angle_deg=25):
     increment = 2 * math.pi / rays
     front = [
-        abs(math.remainder(-math.pi + i * increment, math.tau)) <= math.radians(25)
+        abs(math.remainder(-math.pi + i * increment, math.tau)) <= math.radians(half_angle_deg)
         for i in range(rays)
     ]
     scan = LaserScan(
@@ -43,7 +43,7 @@ def front_scan(front_range, rays=720):
 
 
 @pytest.mark.parametrize("laser_yaw", [0., math.pi])  # the seam of the ray array: behind, ahead
-@pytest.mark.parametrize("width, expected", [(20, 2.), (80, math.inf), (100, None)])
+@pytest.mark.parametrize("width, expected", [(20, 2.), (43, 2.), (47, None), (100, None)])
 def test_far_walls_do_not_close_the_way_but_a_covered_lidar_does(width, expected, laser_yaw):
     scan = scan_with_gap(0, width, laser_yaw)
     assert forward_range(scan, laser_yaw, math.radians(25)) == expected

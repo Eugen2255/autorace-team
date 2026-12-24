@@ -1,4 +1,7 @@
-"""Does the robot drive on after a short stop, or after a gap in /ap/status?
+"""Does the robot drive on after a short stop, and does it stand after a gap in /ap/status?
+
+After a gap longer than 1.35 s it has to stand until the controller itself has stopped: nobody
+knows whether Safety was pressed meanwhile. One lost message must not stop it.
 
 cmd_session and the course's robocar_runtime are the real ones. This script takes the place
 of the Pixhawk, the lidar and the lap controller. It reports the mode as Rover 4.7.2 does
@@ -144,8 +147,12 @@ def try_status_gap(robot, gap_s):
     for _ in range(240):
         robot.request(.1)
     drives = robot.seconds_to_motion(1.) is not None
+    for _ in range(16):
+        robot.request(0.)
+    again = robot.seconds_to_motion(GIVE_UP_S) is not None
     print(f"/ap/status silent for {gap_s:.1f} s: 12 s later the robot "
-          f"{'drives' if drives else 'stands'}", flush=True)
+          f"{'drives' if drives else 'stands'}, after a commanded stop it "
+          f"{'drives' if again else 'stands'}", flush=True)
 
 
 def main():

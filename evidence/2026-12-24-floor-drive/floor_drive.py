@@ -10,43 +10,52 @@ import os
 import time
 
 import numpy as np
-import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
-from wheels import ArmMotors, HOLD, ModeSwitch, Stop, Trigger, Wheels
+from autorace_lane.roadworks import laser_points
+from autorace_lane.scan_guard import MAX_BLIND_ARC_RAD, blind_ahead_and_behind, widest_blind_arc
+from wheels import ArmMotors, HOLD, Stop, Trigger, Wheels, ignore_signals, init
 
 FRONT, BACK, HALF, SWEEP = .07, -.22, .11, .25  # of the body, metres from the middle of the axle
 ROOM = {"forward": .35, "back": .35, "turn": .07}  # the robot stops when less is left
 START = {"forward": 1.4, "back": 1.4, "turn": .15}  # and does not begin a step with less
 STEPS = (("forward", .10, 0., 10., "Еду вперёд на метр."), ("back", -.10, 0., 10., "Теперь назад на метр."),
          ("turn left", 0., .30, 4., "Поворачиваю налево."), ("turn right", 0., -.30, 4., "Поворачиваю направо."))
+UNSEEN = {"forward": "впереди", "back": "сзади", "turn": "вокруг"}
+SCAN_SILENCE = .7  # s, longer than that and the lidar is taken for dead
 SIDES = ("спереди", "спереди слева", "слева", "сзади слева", "сзади", "сзади справа", "справа", "спереди справа")
 ROBOT_DOMAIN = "83"
 
 
-def base_points(ranges, angle_min, step, mount):
-    """Points of a scan in base_link; mount is x, y and the turn of the lidar there."""
-    r = np.array(ranges, float)
-    r[~np.isfinite(r) | (r < .03) | (r > 8.)] = np.nan
-    a = angle_min + np.arange(len(r)) * step + mount[2]
-    return mount[0] + r * np.cos(a), mount[1] + r * np.sin(a)
+def unseen_ways(scan, turned):
+    """The ways that a scan does not show, by the rules of the lap controller; turned is the turn of the lidar on the robot.
+
+    Where no ray comes back there may be a far wall, or a hand on the lidar. A turn needs the view all around.
+    """
+    ranges = np.asarray(scan.ranges)
+    usable = np.isposinf(ranges) | (ranges >= scan.range_min) & (ranges <= scan.range_max)
+    around = widest_blind_arc(scan.angle_min + scan.angle_increment * np.flatnonzero(usable), scan.angle_increment)
+    arcs = zip(UNSEEN, (*blind_ahead_and_behind(scan, turned), around))
+    return {kind for kind, arc in arcs if not arc <= MAX_BLIND_ARC_RAD}
 
 
-def free_way(x, y):
+def free_way(points):
     """Metres left ahead of the body, behind it and around it when it turns, and the side of the nearest thing around."""
+    x, y = points.T
     near = lambda pick, value: float(np.min(value[pick])) if pick.any() else 9.
-    seen = np.isfinite(x)
-    around = seen & ~((x > BACK - .01) & (x < FRONT + .01) & (abs(y) < HALF + .01))
+    around = ~((x > BACK - .01) & (x < FRONT + .01) & (abs(y) < HALF + .01))
     away = np.hypot(x, y)
-    gaps = {"forward": near(seen & (x > FRONT) & (abs(y) < HALF + .06), x) - FRONT,
-            "back": near(seen & (x < BACK) & (abs(y) < HALF + .06), -x) + BACK,
+    gaps = {"forward": near((x > FRONT) & (abs(y) < HALF + .06), x) - FRONT,
+            "back": near((x < BACK) & (abs(y) < HALF + .06), -x) + BACK,
             "turn": near(around, away) - SWEEP}
+    if not around.any():
+        return gaps, ""
     k = int(np.argmin(np.where(around, away, 99.)))
-    return gaps, SIDES[int(round(math.degrees(math.atan2(y[k], x[k])) / 45)) % 8] if around.any() else ""
+    return gaps, SIDES[int(round(math.degrees(math.atan2(y[k], x[k])) / 45)) % 8]
 
 
 def centimetres(metres):
@@ -55,7 +64,7 @@ def centimetres(metres):
 
 class FloorDrive(Wheels):
     def __init__(self, go):
-        self.kind, self.blocked, self.scan_at, self.gaps, self.side = None, 0, 0., {}, ""
+        self.kind, self.blocked, self.scan_at, self.gaps, self.side, self.unseen = None, 0, 0., {}, "", set()
         self.mount, self.scans, self.poses, self.marks, self.prompted = None, [], [], [], -99.
         super().__init__(go)
         self.tf = Buffer()
@@ -65,7 +74,7 @@ class FloorDrive(Wheels):
 
     def say(self, text, at_once=False):
         self.marks.append((time.time(), "said " + text))
-        print(f"{'SAY!' if at_once else 'SAY'} {text}", flush=True)
+        super().say(text, at_once)
 
     def on_pose(self, m):
         q, p, t = m.pose.pose.orientation, m.pose.pose.position, m.twist.twist
@@ -77,21 +86,26 @@ class FloorDrive(Wheels):
                 return
             t = self.tf.lookup_transform("base_link", m.header.frame_id, Time()).transform
             self.mount = t.translation.x, t.translation.y, 2 * math.atan2(t.rotation.z, t.rotation.w)
-        x, y = base_points(m.ranges, m.angle_min, m.angle_increment, self.mount)
         self.scans.append((time.time(), m.angle_min, m.angle_increment, np.nan_to_num(np.array(m.ranges), posinf=0.)))
         self.scan_at = time.monotonic()
-        self.gaps, self.side = free_way(x, y)
+        points = laser_points(m, *self.mount)
+        self.unseen = set(UNSEEN) if points is None else unseen_ways(m, self.mount[2])
+        self.gaps, self.side = free_way(np.empty((0, 2)) if points is None else points)
+        self.gaps.update(dict.fromkeys(self.unseen, 0.))  # what is not seen is not free
         self.blocked = self.blocked + 1 if self.kind and self.gaps[self.kind] < ROOM[self.kind] else 0
 
     def outside_stop(self):
         why = super().outside_stop()
-        if why is None and time.monotonic() - self.scan_at > .7:
+        if why is None and time.monotonic() - self.scan_at > SCAN_SILENCE:
             why = "no scans from the lidar"
         if why is None and self.blocked >= 2:
-            why = f"obstacle {self.gaps[self.kind]:.2f} m away ({self.kind}, {self.side})"
+            why = (f"the lidar does not see the way ({self.kind})" if self.kind in self.unseen else
+                   f"obstacle {self.gaps[self.kind]:.2f} m away ({self.kind}, {self.side})")
         return why
 
     def obstacle(self, kind):
+        if kind in self.unseen:
+            return f"Лидар не видит, что {UNSEEN[kind]}."
         if kind == "turn":
             return f"Близко предмет {self.side}, до него {centimetres(self.gaps[kind])}."
         return f"{'Впереди' if kind == 'forward' else 'Сзади'} предмет, до него {centimetres(self.gaps[kind])}."
@@ -101,7 +115,7 @@ class FloorDrive(Wheels):
         end, free_since, told = time.monotonic() + seconds, None, -99.
         while time.monotonic() < end:
             self.spin(.1)
-            if time.monotonic() - self.scan_at > .7:
+            if time.monotonic() - self.scan_at > SCAN_SILENCE:
                 raise Stop("no scans from the lidar")
             if self.status.armed != armed:
                 raise Stop("armed or disarmed from outside")
@@ -115,8 +129,23 @@ class FloorDrive(Wheels):
                 free_since = None
                 if time.monotonic() - told > 12.:
                     told = time.monotonic()
-                    self.say(self.obstacle(kind) + " Жду, пока освободится место.")
+                    self.say(self.obstacle(kind) + (" Жду." if kind in self.unseen else " Жду, пока освободится место."))
         raise Stop(f"the way is not free ({kind})")
+
+    def is_free(self, kind):
+        return self.gaps[kind] >= START[kind] and time.monotonic() - self.scan_at <= SCAN_SILENCE
+
+    def announce(self, kind, text):
+        """Say what the robot does next and leave time to step back. The way has to stay free all that time."""
+        while True:
+            self.wait_for_room(kind)
+            self.show_gaps()
+            self.say(text)
+            end = time.monotonic() + 2.5
+            while self.is_free(kind) and time.monotonic() < end:
+                self.spin(.05)
+            if self.is_free(kind):
+                return
 
     def wait_for_button(self, released, text, seconds):
         """Repeat the prompt until the person has brought Safety to the wanted state."""
@@ -143,7 +172,7 @@ class FloorDrive(Wheels):
 
     def show_gaps(self):
         print("free way: forward %.2f m, back %.2f m, around when turning %.2f m (%s)" % (
-            *(self.gaps[k] for k in ("forward", "back", "turn")), self.side), flush=True)
+            *(self.gaps[k] for k in ("forward", "back", "turn")), self.side) + "".join(f", {k} not seen" for k in sorted(self.unseen)), flush=True)
 
     def save(self, path):
         """Scans as the lidar sent them, in millimetres, 0 where no echo came back."""
@@ -158,8 +187,8 @@ class FloorDrive(Wheels):
 def spoken(node, reason, armed):
     """What to say about a stop, short."""
     text = str(reason)
-    if "obstacle" in text:
-        kind = text.split("(")[1].split(",")[0]
+    if "obstacle" in text or "does not see" in text:
+        kind = text.split("(")[1].split(",")[0].rstrip(")")
         return "Стою. " + node.obstacle(kind)
     if "safety_off=False" in text:
         return "Кнопка сработала, стою."
@@ -178,8 +207,8 @@ def main():
     args = parser.parse_args()
     if args.fake == (os.environ.get("ROS_DOMAIN_ID") == ROBOT_DOMAIN):
         raise SystemExit("--fake belongs to a domain of its own, the robot to domain " + ROBOT_DOMAIN)
-    rclpy.init()
-    node, ours, clean = FloorDrive(args.go), False, False
+    init()
+    node, ours, clean, off = FloorDrive(args.go), False, False, True
     try:
         if not node.wait(lambda: node.gaps and node.poses, 8.):
             raise Stop("no status, scans, lidar mount or odometry")
@@ -222,14 +251,14 @@ def main():
         for name, v, w, seconds, text in STEPS:
             kind = "forward" if v > 0 else "back" if v < 0 else "turn"
             if args.go:
-                node.wait_for_room(kind)
-            node.show_gaps()
-            node.say(text)
-            node.spin(2.5)
+                node.announce(kind, text)
+            else:
+                node.show_gaps()
+                node.say(text)
+                node.spin(2.5)
             node.drive(name, v, w, seconds * args.seconds_factor)
             node.spin(1.)
         clean = True
-        print("ALL STEPS DONE", flush=True)
     except (Stop, KeyboardInterrupt) as reason:
         for _ in range(3 if ours else 0):  # first stop, then talk
             node.send(0., 0.)
@@ -237,31 +266,21 @@ def main():
         if args.go or args.fake:
             node.say(spoken(node, reason, ours), at_once=True)
     finally:
+        ignore_signals()
         if ours:
-            for _ in range(3):
-                node.send(0., 0.)
-                node.spin(.05)
-            released = node.status.flying  # once disarmed the Pixhawk does not tell it any more
-            for name, client, request in (("DISARM", node.arm, ArmMotors.Request(arm=False)),
-                                          ("Hold", node.mode, ModeSwitch.Request(mode=HOLD))):
-                try:
-                    node.call(client, request)
-                except BaseException as error:
-                    print(f"{name} FAILED, press Safety: {error}", flush=True)
-                    node.say("Моторы не выключились. Удержите кнопку, пока она не замигает.", at_once=True)
-            node.spin(1.)
-            if not node.status.armed:
+            off = node.switch_off()
+            if off:
                 node.say(("Проезд закончен. " if clean else "") + "Моторы выключены. " + (
-                    "Удержите кнопку, чтобы она замигала." if released else "Кнопка мигает, больше не нажимайте."))
+                    "Удержите кнопку, чтобы она замигала." if node.released else "Кнопка мигает, больше не нажимайте."))
         elif clean:
             node.say("Проверка закончена.")
         if node.scans:
             node.save(args.out)
-        if node.status is not None:
-            print(f"end: armed={node.status.armed} mode={node.status.mode}", flush=True)
-        else:
-            print("end: no status", flush=True)
+        if clean and off:
+            print("ALL STEPS DONE", flush=True)
+        print(node.end_line(off), flush=True)
+    return 0 if clean and off else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

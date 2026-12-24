@@ -6,9 +6,14 @@ permissions:
   contents: read
 
 jobs:
-  lyrical:
+  package:
+    name: ${{ matrix.distro }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [lyrical, humble]  # the simulator and the robot
     runs-on: ubuntu-latest
-    container: ros:lyrical-ros-base
+    container: ros:${{ matrix.distro }}-ros-base
     defaults:
       run:
         shell: bash
@@ -18,17 +23,18 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            python3-numpy python3-opencv python3-pytest python3-yaml ros-lyrical-cv-bridge
+            python3-numpy python3-opencv python3-pytest python3-yaml \
+            ros-${{ matrix.distro }}-cv-bridge
       - name: Build and test
         run: |
-          source /opt/ros/lyrical/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           colcon build --base-paths autorace_lane --packages-select autorace_lane
           source install/setup.bash
           colcon test --packages-select autorace_lane --python-testing pytest --return-code-on-test-failure
           colcon test-result --verbose
       - name: Check installed entry points
         run: |
-          source /opt/ros/lyrical/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           source install/setup.bash
           ros2 run autorace_lane check_robocar_sensors --help
           ros2 launch autorace_lane robocar_real.launch.py --show-args

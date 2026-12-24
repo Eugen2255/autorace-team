@@ -2,7 +2,8 @@
 
 enabled:=true begins a new lap from the start line, enabled:=false or the finish ends it. By the race rules
 a failed station costs its own points only, so no station holds the robot for good: every
-wait for a camera or lidar reading has a limit and a second-best decision after it.
+wait for a camera or lidar reading has a limit and a second-best decision after it. A sensor that
+fails does hold it: without pictures, scans or odometry the robot stands until they are back.
 """
 
 from collections import deque, namedtuple
@@ -114,7 +115,8 @@ class LapController(Node):
         self.declare_parameter("enabled", False)
         self.switch = EnableSwitch(self)
         # The way out when the traffic light is not recognised: true starts the robot at once
-        # and turns itself off. The station is lost, the rest of the lap is not.
+        # and turns itself off. The station is lost, the rest of the lap is not. It is no help
+        # against a dead camera: the robot does not drive without pictures.
         self.declare_parameter("start_without_signal", False)
         # Heading from the IMU orientation; false takes it from /odom instead
         # (needed when the IMU message carries no orientation).
@@ -645,8 +647,14 @@ class LapController(Node):
             return linear, angular
         return linear * self.max_turn_rps / abs(angular), math.copysign(self.max_turn_rps, angular)
 
-    def points_around(self, raw):
-        return to_local(self.sensors.scan.points, raw.x, raw.y, raw.yaw)
+    def prolong_waits(self, dt):
+        """Do not count the time without sensors as waiting for a reading: a guess would follow."""
+        blind_ns = round(dt * 1e9)
+        self.entered_ns += blind_ns
+        if self.parking.selecting_since_ns is not None:
+            self.parking.selecting_since_ns += blind_ns
+        if self.gate.stopped_ns is not None:
+            self.gate.stopped_ns += blind_ns
 
     def blocked(self, raw, linear, angular):
         """Whether something stands in the way of the command given at the odometry pose raw.
@@ -655,7 +663,7 @@ class LapController(Node):
         of the parking cell. It never does so at the start and before the barrier is behind it.
         If that is not enough between the roadworks blocks, it backs up and tries again.
         """
-        points = self.points_around(raw)
+        points = self.sensors.points_around(raw)
         # The runtime limits the speed and the turn apart, so the robot may take another arc.
         arcs = {(linear, angular), (float(np.clip(linear, -RUNTIME_MPS, RUNTIME_MPS)),
                                     float(np.clip(angular, -RUNTIME_RPS, RUNTIME_RPS)))}
@@ -690,6 +698,11 @@ class LapController(Node):
                 self.try_again(section_pose(self.global_pose(raw), ROADWORKS)[0])
         return near
 
+    def can_back_straight(self, raw, linear):
+        """Whether only the turn is in the way of a robot that backs out of a tight place."""
+        return (linear < 0 and (self.squeezing or self.retreat_from is not None)
+                and not in_the_way(self.sensors.points_around(raw), linear, 0.))
+
     def tick(self):
         when = self.get_clock().now()
         now = when.nanoseconds
@@ -710,10 +723,7 @@ class LapController(Node):
             self.sensors.clear()
             self.forget_lane()
         self.last_time = now
-        # The camera is needed for the green light and for the lane over the bumps, where the
-        # lane has checks of its own. Everywhere else a late frame does not stop the robot.
-        ready = self.sensors.readiness(
-            now, wall, camera=self.stage() == "start/waiting_green" and not self.sent_off)
+        ready = self.sensors.readiness(now, wall)
         if self.time_fault:
             reason = "time_reset"
         elif not enabled:
@@ -728,6 +738,7 @@ class LapController(Node):
             self.start.observe_zone(0., None)
             self.parking.observe(None, None)
             self.block_votes.clear()
+            self.prolong_waits(dt)
         else:
             raw = self.sensors.odometry[-1]
             if self.origin is None or self.stage() == "start/waiting_green":
@@ -748,9 +759,8 @@ class LapController(Node):
                 linear = angular = 0.
                 reason = "blind_behind"
             elif (linear or angular) and self.blocked(here, linear, angular):
-                if self.retreat_from is not None and not in_the_way(
-                        self.points_around(here), linear, 0.):
-                    angular = 0.  # beside the corner of a block only the turn is in the way
+                if self.can_back_straight(here, linear):
+                    angular = 0.
                 else:
                     linear = angular = 0.
                     reason = "obstacle_in_sweep"

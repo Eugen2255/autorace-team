@@ -11,12 +11,13 @@ from rclpy.time import Time
 from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from .camera_guard import picture_fault
 from .roadworks import laser_points, to_local
 from .scan_guard import MAX_BLIND_ARC_RAD, blind_ahead_and_behind
 from .watchdog import LaneSample, is_late_stamp, lane_stop_reason, usable_orientation
 
 
-CAMERA_MAX_AGE_NS = 400_000_000
+CAMERA_MAX_AGE_NS, CAMERA_MAX_SILENCE_NS = 400_000_000, 700_000_000
 SCAN_MAX_AGE_NS = 400_000_000
 ODOMETRY_MAX_AGE_NS = 350_000_000
 ODOMETRY_LATE_NS = 300_000_000  # with more there are ticks without a fresh pose
@@ -57,6 +58,11 @@ class PlanarPose:
     def relative_to(self, origin):
         x, y = to_local(np.array([self.x, self.y]), origin.x, origin.y, origin.yaw)
         return x, y, math.remainder(self.yaw - origin.yaw, math.tau)
+
+
+def from_base(points, pose):
+    """Points in base_link, moved to the frame in which this pose of the robot is given."""
+    return to_local(points, 0., 0., -pose.yaw) + (pose.x, pose.y)
 
 
 @dataclass(frozen=True)
@@ -159,7 +165,9 @@ class SectionSensors:
             node.create_subscription(Imu, "/imu", self.on_imu, qos_profile_sensor_data)
 
     def clear(self):
-        self.camera = self.frame = self.scan = None
+        self.camera = self.frame = None  # the last good picture and when it was taken
+        self.camera_fault = None  # what is wrong with the newest picture
+        self.scan = None
         self.lidar_at = 0., 0.  # in base_link
         self.imu = deque(maxlen=64)
         self.odometry = deque(maxlen=32)
@@ -175,17 +183,13 @@ class SectionSensors:
     def on_image(self, msg):
         stamp = stamp_ns(msg.header.stamp)
         latest = None if self.frame is None else self.frame.stamp_ns
-        if not is_late_stamp(stamp, latest, self.ros_now()):
+        if is_late_stamp(stamp, latest, self.ros_now()):
+            return
+        self.camera_fault = picture_fault(msg)
+        if self.camera_fault is None:
             self.camera = msg
-            complete = (msg.width > 0 and msg.height > 0 and msg.step > 0
-                        and len(msg.data) == msg.height * msg.step)
-            self.frame = LaneSample(stamp, self.steady.now().nanoseconds, complete)
-            if complete:
-                self.pictures.append((stamp, msg))
-
-    def reject_frame(self):
-        """Mark the current frame unreadable: the robot waits for the next good one."""
-        self.frame = replace(self.frame, valid=False)
+            self.frame = LaneSample(stamp, self.steady.now().nanoseconds, True)
+            self.pictures.append((stamp, msg))
 
     def picture(self, after, now):
         """The newest fresh picture taken later than the given stamp, whose pose is known.
@@ -292,8 +296,8 @@ class SectionSensors:
             self.late_scans.clear()
             self.scan = LaserObservation(stamp, self.steady.now().nanoseconds, None)
         elif self.late_scans or not self.place_scan(stamp, *base):
-            # /odom is late. The previous scan serves until its own age limit: a stop here
-            # would end the runtime's control session.
+            # /odom is late. The sections go by the previous scan until its own age limit: a stop
+            # here would end the runtime's control session. points_around() has this one already.
             self.late_scans.append((stamp, *base))
 
     def base_points(self, msg):
@@ -319,23 +323,44 @@ class SectionSensors:
         pose = self.nearest_pose(stamp)
         if pose is None:
             return not self.pose_is_due(stamp)  # an old scan has missed its pose for good
-        points = to_local(base, 0.0, 0.0, -pose.yaw) + (pose.x, pose.y)
         self.scan = LaserObservation(
-            stamp, self.steady.now().nanoseconds, points, sees_behind)
+            stamp, self.steady.now().nanoseconds, from_base(base, pose), sees_behind)
         return True
 
+    def points_around(self, pose):
+        """What the newest scan shows, seen by a robot in this pose.
+
+        An obstacle must not wait for the odometry: a scan that has no measured pose yet is placed
+        by the motion measured last.
+        """
+        points = self.scan.points
+        if self.late_scans:
+            stamp, base, _ = self.late_scans[-1]
+            points = from_base(base, self.pose_now(stamp))
+        return to_local(points, pose.x, pose.y, pose.yaw)
+
     def shows_the_way(self, linear, angular):
-        """Whether the scan shows where this command moves the robot.
+        """Whether the newest scan shows where this command moves the robot.
 
         A scan that does not show the way ahead is never ready. The view behind counts only when
         the robot backs up, or turns on the spot and its tail swings.
         """
-        return linear > 0 or not (linear or angular) or self.scan.sees_behind
+        sees_behind = self.late_scans[-1][2] if self.late_scans else self.scan.sees_behind
+        return linear > 0 or not (linear or angular) or sees_behind
 
-    def readiness(self, now, wall, camera=True):
-        """Why the robot must not drive now, or None; the camera counts only where it is used."""
-        reason = lane_stop_reason(self.frame, now, wall, CAMERA_MAX_AGE_NS, 700_000_000)
-        if reason and camera:
+    def camera_problem(self, now, wall):
+        """Why there is no picture to drive by, or None.
+
+        One bad picture is no reason yet: the last good one counts until it is too old.
+        """
+        reason = lane_stop_reason(
+            self.frame, now, wall, CAMERA_MAX_AGE_NS, CAMERA_MAX_SILENCE_NS)
+        return reason and (self.camera_fault or reason)
+
+    def readiness(self, now, wall):
+        """Why the robot must not drive now, or None."""
+        reason = self.camera_problem(now, wall)
+        if reason:
             return reason
         if self.scan is None or self.scan.points is None:
             return "scan_unavailable"

@@ -15,13 +15,12 @@ import signal
 import subprocess
 import time
 
-from ardupilot_msgs.srv import ArmMotors, ModeSwitch
+from ardupilot_msgs.srv import ArmMotors
 from geometry_msgs.msg import TwistStamped
-import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from std_srvs.srv import SetBool
 
-from wheels import GUIDED, HOLD, Stop, Wheels
+from wheels import GUIDED, HOLD, Stop, Wheels, ignore_signals, init
 
 SPEED, RUN_UP = .10, 5.  # m/s, s
 STOPPED = .02  # m/s, the estimate of standing wheels stays below .005
@@ -124,8 +123,8 @@ class Stops(Wheels):
         if name == "agent":
             if not self.restart(name):
                 raise Stop("no link to the Pixhawk: PRESS SAFETY and turn the key next to the lidar to I")
-            if self.go:
-                self.call(self.arm, ArmMotors.Request(arm=False))
+            if self.go and not self.switch_off():
+                raise Stop("the Pixhawk does not report that the motors are off")
             print(f"    agent: after the link came back armed={self.status.armed} mode={self.status.mode}, judge the stop by eye", flush=True)
             return None
         ok = self.judge(name, before, since)
@@ -148,10 +147,10 @@ def main():
     if set(tests) - set(EXPECTED):
         parser.error(f"unknown test, choose from {', '.join(EXPECTED)}")
     tests.sort(key=list(EXPECTED).index)  # the Agent is the last one: after it the robot is disarmed
-    rclpy.init()
+    init()
     node = Stops(args.go)
     node.press = args.press
-    ours, results = False, {}
+    ours, clean, off, results = False, False, True, {}
     try:
         windows = subprocess.run(["tmux", "list-windows", "-t", "robocar", "-F", "#{window_name}"], capture_output=True, text=True).stdout.split()
         if not {"agent", "runtime"} <= set(windows):
@@ -178,22 +177,19 @@ def main():
             node.spin(8.)
         for name in tests:
             results[name] = node.test(name)
-        print("ALL TESTS DONE", flush=True)
+        clean = True
     except (Stop, KeyboardInterrupt) as reason:
         print("STOP:", reason, flush=True)
     finally:
+        ignore_signals()
         if ours:
-            for name, client, request in (("DISARM", node.arm, ArmMotors.Request(arm=False)),
-                                          ("Hold", node.mode, ModeSwitch.Request(mode=HOLD))):
-                try:
-                    node.call(client, request)
-                except BaseException as error:
-                    print(f"{name} FAILED, press Safety: {error}", flush=True)
-            node.spin(1.)
+            off = node.switch_off()
+        if clean and off:
+            print("ALL TESTS DONE", flush=True)
         words = {True: "PASS", False: "FAIL", None: "by eye" if args.go else "rehearsed"}
         print("results:", {name: words[ok] for name, ok in results.items()}, flush=True)
-        if node.status is not None:
-            print(f"end: armed={node.status.armed} mode={node.status.mode}", flush=True)
+        print(node.end_line(off), flush=True)
+    return 0 if clean and off and False not in results.values() else 1
 
 
-main()
+raise SystemExit(main())

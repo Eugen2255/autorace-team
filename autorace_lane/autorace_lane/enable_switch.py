@@ -1,4 +1,4 @@
-"""Safety and Disarm end the attempt: the controller has to be enabled again after them.
+"""Safety, Disarm and a silent autopilot end the attempt: the controller has to be enabled again.
 
 Without this the robot would drive off by itself as soon as Safety is released, for example
 when it has just been carried back to the start line. On the robot the controller cannot be
@@ -36,7 +36,7 @@ class EnableSwitch:
         if any(values) and not self.motors_on:
             return SetParametersResult(successful=False, reason=(
                 "The autopilot has not reported its state yet" if self.motors_on is None
-                else "Safety is on or the robot is disarmed"))
+                else "Safety is on, the robot is disarmed or the autopilot is silent"))
         self.ended |= False in values or self.is_over and any(values)
         return SetParametersResult(successful=True)
 
@@ -51,4 +51,5 @@ class EnableSwitch:
         if not msg.data and self.node.get_parameter("enabled").value:
             self.node.set_parameters([Parameter("enabled", value=False)])
             self.node.get_logger().warning(
-                "Safety or Disarm has ended the run; set enabled to true for a new one")
+                "Safety, Disarm or a silent autopilot has ended the run; "
+                "set enabled to true for a new one")

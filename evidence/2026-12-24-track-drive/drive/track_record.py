@@ -1,20 +1,28 @@
 """Record what the robot sees while people move it by hand: track_record.py FOLDER HZ SECONDS. Only listens.
 
 Pictures go to FOLDER/pictures (PNG, name = stamp in ms), odometry to odom.csv, scans to scans-NNN.npz every
-100 scans, so that little is lost if the power goes. The file FOLDER/stop ends the recording.
+100 scans, so that little is lost if the power goes. The file FOLDER/stop ends the recording, and so do Ctrl+C and a closed
+window. drive.sh runs it in the background, where Ctrl+C is ignored: there it records until the robot has stopped.
+A folder that holds a recording already is refused: a recording is never written over.
 """
-import csv, math, sys, time
+import csv, math, signal, sys, time
 from pathlib import Path
 import cv2, numpy as np, rclpy
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image, LaserScan
 folder, hz, seconds = Path(sys.argv[1]), float(sys.argv[2]), float(sys.argv[3])
-(folder / "pictures").mkdir(parents=True, exist_ok=True)
-rclpy.init(); node = rclpy.create_node("track_record")
+folder.mkdir(parents=True, exist_ok=True)
+try: odom = open(folder / "odom.csv", "x", buffering=1)
+except FileExistsError: sys.exit(f"{folder} holds a recording already, choose another name")
+(folder / "pictures").mkdir(exist_ok=True)
+rclpy.init(signal_handler_options=SignalHandlerOptions.NO); node = rclpy.create_node("track_record"); ended = []
+for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    if signal.getsignal(s) != signal.SIG_IGN: signal.signal(s, lambda *_: ended.append(1))
 ms = lambda m: m.header.stamp.sec * 1000 + m.header.stamp.nanosec // 1000000
 last, pictures, scans, parts = 0, 0, [], 0
-odom = open(folder / "odom.csv", "w", buffering=1); rows = csv.writer(odom); rows.writerow(["ms", "x", "y", "yaw", "v", "w"])
+rows = csv.writer(odom); rows.writerow(["ms", "x", "y", "yaw", "v", "w"])
 def on_image(m):
     global last, pictures
     t = ms(m)
@@ -38,7 +46,7 @@ node.create_subscription(Image, "/camera/image_raw", on_image, qos_profile_senso
 node.create_subscription(LaserScan, "/scan", on_scan, qos_profile_sensor_data)
 node.create_subscription(Odometry, "/odom", on_odom, qos_profile_sensor_data)
 end, said = time.time() + seconds, 0
-while time.time() < end and not (folder / "stop").exists():
+while time.time() < end and not ended and not (folder / "stop").exists():
     rclpy.spin_once(node, timeout_sec=.1)
     if time.time() - said > 5: said = time.time(); (folder / "status.txt").write_text(f"{pictures} pictures, {parts * 100 + len(scans)} scans\n")
 save(); odom.close(); (folder / "status.txt").write_text(f"finished: {pictures} pictures, {parts} files of scans\n")

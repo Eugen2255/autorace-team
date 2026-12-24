@@ -47,7 +47,7 @@ def test_robot_is_not_enabled_while_safety_is_on():
     controller = Controller(enabled=False)
     controller.switch.on_motors(Bool(data=False))
     result = controller.enable()
-    assert not result.successful and "Safety" in result.reason
+    assert not result.successful and "Safety" in result.reason and "silent" in result.reason
     assert not controller.enabled
 
 

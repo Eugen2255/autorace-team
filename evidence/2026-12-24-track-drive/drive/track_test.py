@@ -12,16 +12,16 @@ import os
 import time
 
 import numpy as np
-import rclpy
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
+from autorace_lane.check_robocar_sensors import COMMAND_TOPIC, command_path
 from autorace_lane.start_brake import signal_color
 from floor_drive import ROBOT_DOMAIN, FloorDrive
-from wheels import ArmMotors, HOLD, ModeSwitch, Stop, Trigger
+from wheels import ArmMotors, HOLD, Stop, Trigger, ignore_signals, init
 
 TOPICS = ("stage", "status", "signal", "first_block", "free_cell", "barrier", "correction")
 PHRASES = {
@@ -31,6 +31,14 @@ PHRASES = {
     "parking/survey_turn": "Парковка. Ищу свободное место.", "parking/entering": "Заезжаю.",
     "parking/parked": "Стою на парковке.", "to_gate": "Еду к шлагбауму.", "gate/approach": "Ищу стоп-линию.",
     "gate/waiting_gate": "Стою у шлагбаума. Поднимите стрелу.", "gate/to_finish": "Еду к финишу.", "finished": "Финиш.",
+}
+# The robot stands in every stage while it cannot see. It is told only after a second: a single lost picture is no news.
+NO_SIGHT = {
+    **dict.fromkeys(("waiting_for_frame", "invalid_frame_stamp", "stale_frame", "camera_silent", "incomplete_frame"),
+                    "Стою. Нет картинки с камеры."),
+    "camera_covered": "Стою. Камера закрыта.",
+    **dict.fromkeys(("scan_unavailable", "stale_scan"), "Стою. Лидар не видит, что впереди."),
+    **dict.fromkeys(("odometry_unavailable", "stale_odometry"), "Стою. Нет данных о движении колёс."),
 }
 STANDS = ("start/waiting_green", "gate/waiting_gate", "finished")  # stages in which the robot may stand for long
 
@@ -74,9 +82,13 @@ class TrackTest(FloorDrive):
                 self.say("Включите на светофоре красный.")
         raise Stop("no red light")
 
-    def switch(self, on):
+    def commands(self):
+        """Who sends the commands of motion and who carries them out."""
+        return command_path(self.get_publishers_info_by_topic(COMMAND_TOPIC), self.get_subscriptions_info_by_topic(COMMAND_TOPIC))
+
+    def switch(self, on, seconds=3.):
         answer = self.call(self.setter, SetParameters.Request(
-            parameters=[Parameter("enabled", value=on).to_parameter_msg()])).results[0]
+            parameters=[Parameter("enabled", value=on).to_parameter_msg()]), seconds).results[0]
         self.marks.append((time.time(), f"enabled {on}: {answer.successful}"))
         if not answer.successful:
             raise Stop("the controller refused: " + answer.reason)
@@ -87,7 +99,7 @@ class TrackTest(FloorDrive):
     def follow(self, until, metres, seconds):
         """Tell what the controller does, and return when it has reached the stage."""
         began = moved = time.monotonic()
-        way, place, first = 0., None, self.poses[-1]
+        way, place, first, blind_since, told, on_at = 0., None, self.poses[-1], None, False, began
         while True:
             self.spin(.02)
             news, self.news = self.news, []
@@ -105,13 +117,23 @@ class TrackTest(FloorDrive):
                 if key == "status" and value == "obstacle_in_sweep":
                     self.say("Что-то мешает " + (self.side or "рядом") + ".")
             now, pose = time.monotonic(), self.poses[-1]
+            if self.seen.get("status") not in NO_SIGHT:
+                blind_since, told = None, False
+            elif blind_since is None:
+                blind_since = now
+            elif now - blind_since > 1. and not told:
+                told = True
+                self.say(NO_SIGHT[self.seen["status"]])
+            on_at = on_at if self.seen.get("status") == "disabled" else now
             step = 0. if place is None else math.hypot(pose[1] - place[1], pose[2] - place[2])
             if place is None or step > .02:
                 way, place, moved = way + step, pose, now
-            if now - self.status_at > 1.5:
+            if now - self.status_at > 2.:  # the robot stands by now: cmd_session and the runtime do not wait for so long
                 raise Stop("no news from the Pixhawk")
             if not (self.status.armed and self.status.flying):
                 raise Stop(f"armed={self.status.armed} safety_off={self.status.flying} mode={self.status.mode}")
+            if now - on_at > 1.:
+                raise Stop("the controller has ended the run, its reason is in lap.log")
             if abs(pose[4]) > .45 or abs(pose[5]) > 1.2:
                 raise Stop(f"too fast: {pose[4]:+.2f} m/s {pose[5]:+.2f} rad/s")
             if way > metres:
@@ -146,8 +168,8 @@ def main():
     args = parser.parse_args()
     if args.fake == (os.environ.get("ROS_DOMAIN_ID") == ROBOT_DOMAIN):
         raise SystemExit("--fake belongs to a domain of its own, the robot to domain " + ROBOT_DOMAIN)
-    rclpy.init()
-    node, ours, clean = TrackTest(), False, False
+    init()
+    node, ours, clean, off = TrackTest(), False, False, True
     try:
         if not node.wait(lambda: node.gaps and node.poses and "stage" in node.seen, 12.):
             raise Stop("no status, scans, odometry or lap controller")
@@ -158,8 +180,11 @@ def main():
             raise Stop("the model has the lidar turned, start robocar_runtime with laser_rpy:='0 0 0.037'")
         if node.status.armed:
             raise Stop("the robot is armed already, somebody else controls it")
-        if node.count_publishers("/ap/status") != 1 or node.count_publishers("/cmd_vel") != 1:
-            raise Stop("not one robot or not one source of commands is in the domain")
+        if node.count_publishers("/ap/status") != 1:
+            raise Stop("not one robot is in the domain")
+        # The names of the nodes may come a little later than the nodes.
+        if not node.wait(lambda: node.commands()["pass"] and node.commands()["publishers"], 3.):
+            raise Stop(f"the way of the commands is not ours alone: {node.commands()}")
         if node.is_enabled() or not node.seen["stage"] in ("start/waiting_green", "finished"):
             raise Stop("the lap controller is at work already")
         node.show_gaps()
@@ -197,31 +222,28 @@ def main():
         else:
             node.say("Проверка голоса. Робот никуда не поедет.")
         clean = True
-        print("DONE", flush=True)
     except (Stop, KeyboardInterrupt) as reason:
         print("STOP:", reason, flush=True)
         if args.go or args.fake:
             node.say(spoken(reason, ours), at_once=True)
     finally:
+        ignore_signals()
         if ours:
-            released = node.status.flying  # once disarmed the Pixhawk does not tell it any more
-            for name, act in (("switching off", lambda: node.switch(False)),
-                              ("DISARM", lambda: node.call(node.arm, ArmMotors.Request(arm=False))),
-                              ("Hold", lambda: node.call(node.mode, ModeSwitch.Request(mode=HOLD)))):
-                try:
-                    act()
-                except BaseException as error:
-                    print(f"{name} FAILED, press Safety: {error}", flush=True)
-                    if name == "DISARM":
-                        node.say("Моторы не выключились. Удержите кнопку, пока она не замигает.", at_once=True)
-            node.spin(1.)
-            if not node.status.armed:
+            try:
+                node.switch(False, 1.)
+            except Exception as error:
+                print(f"switching off the controller FAILED: {error}", flush=True)
+            off = node.switch_off()
+            if off:
                 node.say(("Проезд закончен. " if clean else "") + "Моторы выключены. " + (
-                    "Удержите кнопку, чтобы она замигала." if released else "Кнопка мигает, больше не нажимайте."))
+                    "Удержите кнопку, чтобы она замигала." if node.released else "Кнопка мигает, больше не нажимайте."))
         if node.scans:
             node.save(args.out)
-        print("end: no status" if node.status is None else f"end: armed={node.status.armed} mode={node.status.mode}", flush=True)
+        if clean and off:
+            print("DONE", flush=True)
+        print(node.end_line(off), flush=True)
+    return 0 if clean and off else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

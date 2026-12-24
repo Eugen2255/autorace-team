@@ -298,7 +298,8 @@ class Robot:
     """cmd_session, the runtime's stop logic and an autopilot that reports its mode late.
 
     Rover 4.7.2 compares the mode with the reported one every 0.1 s and repeats it every
-    0.5 s; the runtime refuses control until it has seen the Hold it asked for.
+    0.5 s; the runtime refuses control until it has seen the Hold it asked for, and stops
+    the robot when it has not seen any report for 1.5 s.
     """
 
     STEP = 5 * MS
@@ -309,6 +310,7 @@ class Robot:
         self.calls = []  # (time, function) of the services on their way
         self.mode, self.safety_off = HOLD, True
         self.reported, self.reported_at = None, 0
+        self.link, self.received_at = True, 0  # of the reports
         self.owned = self.waits_for_hold = False
         self.runtime_mode = None
         node = self.node = CommandSessionNode.__new__(CommandSessionNode)
@@ -318,7 +320,7 @@ class Robot:
         node.get_logger = Mock()
         node.get_clock = lambda: SimpleNamespace(now=lambda: Time(nanoseconds=self.t + 10**9))
         node.publisher = SimpleNamespace(publish=self.on_cmd_vel)
-        node.motors_on, node.motors_pub = None, Mock()
+        node.motors_on, node.silent_ticks, node.motors_pub = None, 0, Mock()
         node.mode_type = SimpleNamespace(Request=lambda mode: mode)
         node.mode_client = self.client(self.switch, self.latency_ns)
         node.enable_client = self.client(self.enable, MS)
@@ -375,15 +377,23 @@ class Robot:
             if (self.t + self.phase_ns) % (100 * MS) < self.STEP and (
                     self.mode != self.reported or self.t - self.reported_at >= 500 * MS):
                 self.reported, self.reported_at = self.mode, self.t
-                self.runtime_mode = self.mode
-                self.waits_for_hold &= self.mode != HOLD
-                self.owned &= self.mode == GUIDED
-                self.node.on_status(SimpleNamespace(
-                    mode=self.mode, armed=True, flying=self.safety_off))
+                if self.link:
+                    self.receive_status()
+            if self.t - self.received_at > 1_500 * MS:
+                self.stop_runtime()
             if self.t % (50 * MS) == 0:
                 self.node.on_command(velocity_message(speed, 0., Time(
                     nanoseconds=self.t + 10**9).to_msg()))
                 self.node.on_tick()
+
+    def receive_status(self):
+        self.received_at, self.runtime_mode = self.t, self.mode
+        self.waits_for_hold &= self.mode != HOLD
+        self.owned &= self.mode == GUIDED
+        self.node.on_status(SimpleNamespace(mode=self.mode, armed=True, flying=self.safety_off))
+
+    def motor_reports(self):
+        return [call.args[0].data for call in self.node.motors_pub.publish.call_args_list]
 
 
 @pytest.mark.parametrize("stop_ticks", [1, 2, 4, 10])
@@ -403,10 +413,63 @@ def test_robot_drives_on_after_a_stop_of_any_length(stop_ticks, latency_ms):
 def test_robot_drives_on_after_the_runtime_stopped_by_itself():
     robot = Robot(0)
     robot.run(2., .1)
-    robot.stop_runtime()  # for example after a gap in /ap/status
+    robot.stop_runtime()  # for example after a gap in /scan
     before = robot.driven
     robot.run(2., .1)
     assert robot.driven > before + 5
+    assert robot.motor_reports() == [True]
+
+
+def test_one_lost_status_changes_nothing():
+    for phase in range(0, 100, 5):
+        robot = Robot(phase * MS)
+        robot.run(2., .1)
+        attempts, before, reported_at = robot.node.attempt, robot.driven, robot.reported_at
+        robot.link = False
+        while robot.reported_at == reported_at:
+            robot.run(.05, .1)
+        robot.link = True
+        robot.run(2., .1)
+        assert robot.motor_reports() == [True]
+        assert robot.node.attempt == attempts
+        assert robot.driven >= before + 40
+
+
+@pytest.mark.parametrize("silent_s", [2., 3., 10.])
+def test_silent_autopilot_ends_the_run(silent_s):
+    """The robot must not drive off by itself when the autopilot is heard again."""
+    for phase in range(0, 100, 20):
+        robot = Robot(phase * MS)
+        robot.run(2., .1)
+        robot.receive_status()
+        robot.link = False
+        robot.run(1.3, .1)
+        assert robot.motor_reports() == [True]
+        robot.run(.15, .1)
+        assert robot.motor_reports() == [True, False]
+        assert not robot.owned  # before the runtime gives up by itself
+        before = robot.driven
+        robot.run(silent_s - 1.45, .1)
+        robot.link = True
+        robot.run(5., .1)  # even a controller that has not noticed anything
+        assert robot.motor_reports() == [True, False, True]
+        assert robot.driven == before
+        robot.run(.1, 0.)  # it has been turned off, and the operator enables it again
+        robot.run(3., .1)
+        assert robot.driven > before + 20
+
+
+def test_computer_that_was_stuck_does_not_end_the_run():
+    robot = Robot(0)
+    robot.run(2., .1)
+    for _ in range(3):
+        robot.t += 1_500 * MS  # nothing runs, and the reports wait too
+        robot.link = False
+        robot.run(.3, .1)
+        robot.link = True
+        robot.receive_status()
+        robot.run(1., .1)
+    assert robot.motor_reports() == [True]
 
 
 def test_zero_of_the_session_before_does_not_end_the_new_one():
@@ -438,8 +501,7 @@ def test_safety_is_reported_to_the_controllers_once():
     robot.run(2., 0.)
     robot.safety_off = True
     robot.run(1., 0.)
-    reports = [call.args[0].data for call in robot.node.motors_pub.publish.call_args_list]
-    assert reports == [True, False, True]
+    assert robot.motor_reports() == [True, False, True]
 
 
 def broken(client, fault):
@@ -478,6 +540,7 @@ def test_robot_drives_as_soon_as_a_failing_service_works_again(service, fault):
 def test_control_is_requested_when_guided_is_reported_or_overdue(enabling_node, reported, seconds):
     node = enabling_node
     node.session.watch_mode, node.session.mode, node.motors_on = True, HOLD, True
+    node.silent_ticks = 0
     node.mode_client = None
     accepted = Mock()
     accepted.result.return_value = SimpleNamespace(status=True)

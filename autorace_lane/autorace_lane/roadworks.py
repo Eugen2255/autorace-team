@@ -271,28 +271,48 @@ SLALOM_OUTLINE_M = (-.222, .095, .117)
 # to be sure. A single point stands in the way only a centimetre inside the robot's own body.
 TIGHT_HITS = 3
 CORE_OUTLINE_M = (-.203, .056, .100)
+# The robot itself. Where the drawing and the measured robot differ, the longer overhang counts.
+BODY_OUTLINE_M = (-.213, .076, .1105)
+PRESS_M = .001
 
 
 def in_the_way(points, linear, angular):
     """Whether the robot cannot pass even with the bare minimum of clearance.
 
-    A robot that backs away may leave what stands closer than that to it already.
+    A robot that backs away may leave what stands closer than that to it already, but its side
+    must not press on it: with a turn the tail and the nose swing.
     """
     entering = points
     if linear < 0:
-        entering = points[~is_inside(points, TIGHT_OUTLINE_M)]
+        close = is_inside(points, TIGHT_OUTLINE_M)
+        entering = points[~close]
+        if presses_on(points[close], linear, angular):
+            return True
     return (obstacle_in_sweep(entering, linear, angular, TIGHT_OUTLINE_M, TIGHT_HITS)
             or obstacle_in_sweep(points, linear, angular, CORE_OUTLINE_M))
 
 
-def is_inside(points, outline):
+def presses_on(points, linear, angular):
+    """Whether the body would come over these points, or farther over those that touch it."""
+    now = clearance(points, BODY_OUTLINE_M)
+    return any(np.count_nonzero((after < 0) & (after < now - PRESS_M)) >= TIGHT_HITS
+               for after in (clearance(moved, BODY_OUTLINE_M)
+                             for moved in points_in_sweep(points, linear, angular)))
+
+
+def clearance(points, outline):
+    """Distance from the outline to each point beside it or behind it, negative inside."""
     rear, front, half_width = outline
     x, y = points.T
-    return (x >= rear) & (x <= front) & (abs(y) <= half_width)
+    return np.maximum(np.maximum(rear - x, x - front), abs(y) - half_width)
 
 
-def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1):
-    """Test the footprint along the next 0.65 s of the requested arc."""
+def is_inside(points, outline):
+    return clearance(points, outline) <= 0
+
+
+def points_in_sweep(points, linear, angular):
+    """The points as the robot will see them along the next 0.65 s of the requested arc."""
     for dt in (0.0, .16, .32, .48, .65):
         yaw = angular * dt
         if abs(angular) < 1e-6:
@@ -300,6 +320,10 @@ def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1)
         else:
             radius = linear / angular
             x, y = radius * math.sin(yaw), radius * (1 - math.cos(yaw))
-        if np.count_nonzero(is_inside(to_local(points, x, y, yaw), outline)) >= hits:
-            return True
-    return False
+        yield to_local(points, x, y, yaw)
+
+
+def obstacle_in_sweep(points, linear, angular, outline=PADDED_OUTLINE_M, hits=1):
+    """Test the footprint along the next 0.65 s of the requested arc."""
+    return any(np.count_nonzero(is_inside(moved, outline)) >= hits
+               for moved in points_in_sweep(points, linear, angular))

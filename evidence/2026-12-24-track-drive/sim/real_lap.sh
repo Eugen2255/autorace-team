@@ -18,7 +18,7 @@ p = yaml.safe_load(open('$E/../autorace_lane/config/robocar_real.yaml'))['autora
 print(p['start_behind_m'], p['stop_inside_m'], '${MAX_SPEED:-}' or p['max_speed_mps'], '${MAX_TURN:-}' or p['max_turn_rps'])")
 sed -i -e "s/max(-0.8, min(0.8, w))/max(-$turn, min($turn, w))/" -e 's/(0.25, 3.0)/(0.25, 0.75)/' "$W/robocar_runtime/core.py"
 mkdir -p "$W/2026-12-03-full-lap"; cp -r "$E/2026-12-23-spec-completion" "$W/"
-for d in 2026-12-23-place-correction 2026-12-24-far-walls; do ln -s "$E/$d" "$W/$d"; done
+for d in 2026-12-23-place-correction 2026-12-24-far-walls 2026-12-24-review-fixes; do ln -s "$E/$d" "$W/$d"; done
 cd "$W/2026-12-23-spec-completion"
 python3 make_world.py "$W/plain.sdf" --light right
 python3 "$here/real_blocks.py" "$3" "$W/plain.sdf" "$W/real.sdf" "$E/2026-12-03-full-lap/run_lap.py" "$W/2026-12-03-full-lap/run_lap.py"

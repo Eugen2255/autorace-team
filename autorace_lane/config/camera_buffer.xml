@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<!-- Fast DDS settings for the camera driver on ROS 2 Humble. A 640 x 480 rgb8 frame is
-     0.9 MB, more than the default shared memory buffer (512 KB), so part of the frames
-     never reached our nodes. This buffer holds nine frames. -->
+<!-- Fast DDS settings for the program that sends the pictures: the camera driver of the robot
+     and the bridge of the simulator. A 640 x 480 rgb8 frame is 0.9 MB, more than the default
+     shared memory buffer (512 KB), so part of the frames never reached our nodes. This buffer
+     holds nine frames. ROS 2 Humble takes the file from FASTRTPS_DEFAULT_PROFILES_FILE, newer
+     versions from FASTDDS_DEFAULT_PROFILES_FILE. -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
   <transport_descriptors>
     <transport_descriptor>

@@ -14,12 +14,13 @@ never drives again. Hence: wait until Hold is reported, ask for Guided, wait unt
 is reported, enable control.
 
 A stop that nobody commanded is one of two kinds. The runtime stops by itself, for example
-after a gap in /ap/status: it sends one zero to /ap/cmd_vel first, and the session is opened
+after a gap in /scan: it sends one zero to /ap/cmd_vel first, and the session is opened
 again as soon as Hold is reported. An operator's stop comes without that zero, and control
 then stays off until the controller itself commands a stop. The two messages may be received
 in either order. A hardware Safety stop or Disarm
 is never overridden. It also ends the run: ~/motors_on turns the controller off, so releasing
-Safety or arming again does not set the robot in motion.
+Safety or arming again does not set the robot in motion. The same goes for an autopilot that
+falls silent: nobody can tell then whether the operator has stopped the robot.
 
 After a silent stream the runtime itself switches to Hold, so an operator's Hold cannot
 be told apart then. Stop a run with enabled:=false, Safety or Disarm, not with Hold.
@@ -59,6 +60,11 @@ GUIDED_PATIENCE_NS = 700_000_000
 REFUSALS_BEFORE_HOLD = 2
 # The runtime's zero may be received this much later than the Hold that it has asked for.
 LATE_ZERO_NS = 1_000_000_000
+# /ap/status comes every 0.5 to 0.6 s, so one lost message makes a pause of up to 1.2 s. After
+# 1.5 s the runtime stops the robot by itself, and the run must have ended by then. The ticks are
+# counted, not the time: if this node itself gets stuck, the reports wait together with it.
+TICK_S = .05
+STATUS_SILENCE_TICKS = 27
 
 
 def is_stop(linear, angular):
@@ -82,7 +88,7 @@ class CommandSession:
     def __init__(self, watch_mode=False):
         self.state = "idle"  # idle, enabling or active
         self.blocked = False  # stopped by the operator: wait for a commanded stop
-        self.blocked_ns = 0
+        self.blocked_ns = None  # when the autopilot reported that stop
         self.watch_mode = watch_mode
         self.mode = None  # the last one reported
         self.hold_due_ns = None  # when to ask for Hold ourselves; None if it is not awaited
@@ -168,9 +174,16 @@ class CommandSession:
             return True
         return False
 
+    def on_lost_status(self, now_ns):
+        """The autopilot has fallen silent: control stays off until a stop is commanded."""
+        if self.state != "idle":
+            self.end(now_ns)
+        self.blocked, self.blocked_ns = True, None
+
     def on_runtime_stop(self, now_ns):
         """The runtime has ended the session by itself; return True if that is news."""
-        if self.blocked and self.mode == HOLD and now_ns - self.blocked_ns <= LATE_ZERO_NS:
+        if (self.blocked and self.blocked_ns is not None and self.mode == HOLD
+                and now_ns - self.blocked_ns <= LATE_ZERO_NS):
             self.blocked = False  # so it was not the operator's Hold
             return True
         if self.state == "idle":
@@ -197,7 +210,8 @@ class CommandSessionNode(Node):
         self.enable_started_ns = None
         self.attempt_stamp_ns = 0  # the same moment by the clock of the message stamps
         self.guided_since_ns = None  # when the switch to Guided was accepted, not yet reported
-        self.motors_on = None
+        self.motors_on = None  # what the last /ap/status said
+        self.silent_ticks = 0  # since then
         self.motors_pub = self.create_publisher(Bool, "~/motors_on", LATCHED)
         self.publisher = self.create_publisher(TwistStamped, "/cmd_vel", 1)
         self.create_subscription(TwistStamped, "/cmd_vel_request", self.on_command, 1)
@@ -220,7 +234,7 @@ class CommandSessionNode(Node):
             if status_topic:
                 self.create_subscription(Status, status_topic, self.on_status,
                                          qos_profile_sensor_data)
-        self.create_timer(.05, self.on_tick, clock=self.steady)
+        self.create_timer(TICK_S, self.on_tick, clock=self.steady)
 
     def now(self):
         return self.steady.now().nanoseconds
@@ -318,6 +332,13 @@ class CommandSessionNode(Node):
 
     def on_tick(self):
         now = self.now()
+        self.silent_ticks += 1
+        if self.motors_on and self.silent_ticks > STATUS_SILENCE_TICKS:
+            self.get_logger().error("The autopilot is silent: the run is over. "
+                                    "Enable the controller again when /ap/status is back")
+            self.report_motors(False)
+            self.session.on_lost_status(now)
+            self.publish_stop()
         if self.session.state == "enabling":
             if (self.is_current_attempt(self.attempt, now) and self.guided_since_ns is not None
                     and now - self.guided_since_ns > GUIDED_PATIENCE_NS):
@@ -328,11 +349,15 @@ class CommandSessionNode(Node):
             self.get_logger().info("Hold is not reported after a stop: requesting it")
             self.mode_client.call_async(self.mode_type.Request(mode=HOLD))
 
+    def report_motors(self, on):
+        """Tell the controllers whether the robot can drive; False ends their run."""
+        if on != self.motors_on:
+            self.motors_on = on
+            self.motors_pub.publish(Bool(data=on))
+
     def on_status(self, msg):
-        motors_on = bool(msg.armed and msg.flying)  # Rover reports the released Safety as flying
-        if motors_on != self.motors_on:
-            self.motors_on = motors_on
-            self.motors_pub.publish(Bool(data=motors_on))
+        self.silent_ticks = 0
+        self.report_motors(bool(msg.armed and msg.flying))  # flying: Safety is released
         if self.session.on_status(msg.mode, bool(msg.armed), self.now()):
             self.get_logger().warning(
                 f"Autopilot left Guided (mode {msg.mode}) without a commanded stop; "

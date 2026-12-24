@@ -9,6 +9,7 @@ The heading always comes from the odometry, which can be spoiled: scale:=0.02 tu
 gap:=23 blinds the lidar over so many degrees, by default as on the robot, at gap_at:=-115.
 hall:=/path/compass-off.npz puts the hall recorded by the robot around the track, turned by hall_turn.
 settings:=FILE is a file like robocar_real.yaml: tell the nodes of another camera than the real one.
+camera_fault:=true switches the camera off or covers its lens nine times in a lap.
 """
 
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription,
+    SetEnvironmentVariable,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -31,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 def generate_launch_description():
     lane, sim = FindPackageShare("autorace_lane"), {"use_sim_time": True}
     detector = PathJoinSubstitution([lane, "config", "lane_detector_2026.yaml"])
+    buffer = PathJoinSubstitution([lane, "config", "camera_buffer.xml"])
     settings = LaunchConfiguration("settings")
     runtime = LaunchConfiguration("runtime")
     errors = ("scale", "turn", "drift")
@@ -38,6 +41,9 @@ def generate_launch_description():
     has_gap = PythonExpression(["float('", LaunchConfiguration("gap"), "') > 0"])
     has_hall = PythonExpression(["'", LaunchConfiguration("hall"), "' != ''"])
     scan = PythonExpression(["'/scan_with_gap' if ", has_gap, " or ", has_hall, " else '/scan'"])
+    has_fault = LaunchConfiguration("camera_fault")
+    picture = PythonExpression(
+        ["'/camera/with_faults' if '", has_fault, "' == 'true' else '/camera/image_raw'"])
     return LaunchDescription([
         DeclareLaunchArgument("world", default_value="autorace_2026.sdf"),
         DeclareLaunchArgument("runtime", default_value="true", choices=["true", "false"]),
@@ -48,16 +54,21 @@ def generate_launch_description():
         DeclareLaunchArgument("hall", default_value=""),
         DeclareLaunchArgument("hall_turn", default_value="0"),
         DeclareLaunchArgument("settings", default_value=detector),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(PathJoinSubstitution([
-                FindPackageShare("robot_bringup"), "launch", "autorace_2026.launch.py"])),
-            launch_arguments={
-                "rviz": "false",
-                "gz_args": ["-s -r --headless-rendering ", LaunchConfiguration("world")],
-            }.items(),
-        ),
+        DeclareLaunchArgument("camera_fault", default_value="false", choices=["true", "false"]),
+        # Without this buffer half of the pictures get lost between the simulator and our nodes.
+        GroupAction([
+            SetEnvironmentVariable("FASTDDS_DEFAULT_PROFILES_FILE", buffer),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(PathJoinSubstitution([
+                    FindPackageShare("robot_bringup"), "launch", "autorace_2026.launch.py"])),
+                launch_arguments={
+                    "rviz": "false",
+                    "gz_args": ["-s -r --headless-rendering ", LaunchConfiguration("world")],
+                }.items(),
+            ),
+        ]),
         Node(package="autorace_lane", executable="lane_detector", output="screen", parameters=[
-            detector, {"image_topic": "/camera/image_raw", "imu_topic": ""}, settings, sim]),
+            detector, {"image_topic": picture, "imu_topic": ""}, settings, sim]),
         # /odom_spoiled: travel along the heading of the IMU, as the autopilot's filter gives it.
         ExecuteProcess(output="screen", cmd=[
             "python3", str(HERE.parent / "2026-12-23-place-correction" / "spoil_odometry.py"),
@@ -70,8 +81,13 @@ def generate_launch_description():
             "python3", str(HERE.parent / "2026-12-24-far-walls" / "hall_in_scan.py"),
             ["--hall=", LaunchConfiguration("hall")],
             ["--turn=", LaunchConfiguration("hall_turn")]]),
+        ExecuteProcess(output="screen", condition=IfCondition(has_fault), cmd=[
+            "python3", str(HERE.parent / "2026-12-24-review-fixes" / "camera_fault.py"),
+            [LaunchConfiguration("log"), ".faults.json"]],
+            additional_env={"FASTDDS_DEFAULT_PROFILES_FILE": buffer}),
         GroupAction([
             SetRemap(src="/scan", dst=scan),
+            SetRemap(src="/camera/image_raw", dst=picture),
             SetRemap(src="/cmd_vel", dst=command),
             SetRemap(src="/odom", dst="/odom_spoiled"),
             Node(package="autorace_lane", executable="autorace_lap", output="screen", parameters=[{

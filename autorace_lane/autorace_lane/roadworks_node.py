@@ -85,7 +85,7 @@ class RoadworksController(Node):
 
         linear = self.config.speed_mps
         angular = steering(progress, lateral, yaw, self.obstacle_side, self.config)
-        points = to_local(self.sensors.scan.points, pose.x, pose.y, pose.yaw)
+        points = self.sensors.points_around(pose)
         if obstacle_in_sweep(points, linear, angular):
             return 0.0, 0.0, "obstacle_in_sweep"
         return linear, angular, "following"
