@@ -27,6 +27,7 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import StaticTransformBroadcaster
 
 ROOM = 6., 5.
+LIDAR_TURNED = .037  # to the left, as on the real robot
 
 
 class Fake(Node):
@@ -94,7 +95,7 @@ class Fake(Node):
         count = 440 + self.n % 17  # the real driver sends scans of changing length too
         m = LaserScan(angle_min=0., angle_max=2 * math.pi, angle_increment=2 * math.pi / count, range_min=.02, range_max=12.)
         m.header.frame_id = "laser_frame"
-        a = self.yaw + np.arange(count) * m.angle_increment
+        a = self.yaw + LIDAR_TURNED + np.arange(count) * m.angle_increment
         c, s = np.cos(a), np.sin(a)
         x, y = self.x - .13 * math.cos(self.yaw), self.y - .13 * math.sin(self.yaw)
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -114,7 +115,7 @@ class Fake(Node):
 
 def run(name):
     safety_off = name in ("released", "pressed")
-    robot = Fake(safety_off, math.pi if name == "turned" else 0.)
+    robot = Fake(safety_off, math.pi if name == "turned" else LIDAR_TURNED)
     if name == "ahead":
         robot.put(-.22 - .45, 0.)   # stands behind and must not stop the way forward
     if name == "busy":

@@ -132,7 +132,7 @@ source ~/robocar_env.sh
 ros2 service call /ap/mode_switch ardupilot_msgs/srv/ModeSwitch "{mode: 4}"
 timeout 12s ros2 topic echo /ap/status ardupilot_msgs/msg/Status \
   --once --qos-reliability best_effort
-ros2 launch robocar_runtime bringup.launch.py ap_estimator_verified:=true laser_rpy:='0 0 0'
+ros2 launch robocar_runtime bringup.launch.py ap_estimator_verified:=true laser_rpy:='0 0 0.037'
 ```
 
 ### Проверка

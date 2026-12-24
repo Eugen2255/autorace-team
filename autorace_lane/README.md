@@ -237,7 +237,7 @@ ros2 run autorace_lane check_robocar_sensors --seconds 5 --domain 83 --odom-head
 
 ## Запуск на реальном robocar
 
-На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true` и `laser_rpy:='0 0 0'`: [наш лидар смотрит вперёд](../evidence/2026-12-24-floor-drive/README.md#лидар-смотрит-вперёд-а-не-назад). Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`, на нашем роботе — 83.
+На Orange Pi робота сначала должны работать штатные части по [руководству курса](https://ros.lms.ci.nsu.ru/project/sim-to-real): micro-ROS Agent, драйвер лидара и `robocar_runtime` с `ap_estimator_verified:=true` и `laser_rpy:='0 0 0.037'`: [наш лидар смотрит вперёд](../evidence/2026-12-24-floor-drive/README.md#лидар-смотрит-вперёд-а-не-назад) и повёрнут на 2° влево. Runtime публикует TF и `/odom` и принимает `/cmd_vel`. Перед заездом робот должен быть в Arm по порядку из руководства (Safety, prearm, Arm). Ноды команды запускайте на Orange Pi, а не на ноутбуке: через Wi-Fi кадр не успеет в предел возраста 0,4 с. Во всех окнах используйте один `ROS_DOMAIN_ID`, на нашем роботе — 83.
 
 **Установка на Orange Pi (Ubuntu 22.04, Humble).** Симулятор на роботе не нужен, поэтому его пакет `robot_bringup` пропускаем:
 

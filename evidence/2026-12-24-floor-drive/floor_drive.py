@@ -186,8 +186,8 @@ def main():
         node.spin(1.5)
         turned = math.degrees(math.atan2(math.sin(node.mount[2]), math.cos(node.mount[2])))
         print("lidar in base_link: x %.3f y %.3f turned by %.1f deg" % (*node.mount[:2], turned), flush=True)
-        if abs(turned) > 2.:
-            raise Stop("the model has the lidar turned, start robocar_runtime with laser_rpy:='0 0 0'")
+        if abs(turned) > 5.:  # ours is turned by 2
+            raise Stop("the model has the lidar turned, start robocar_runtime with laser_rpy:='0 0 0.037'")
         node.show_gaps()
         if node.status.armed:
             raise Stop("the robot is armed already, somebody else controls it")

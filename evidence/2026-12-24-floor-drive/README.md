@@ -27,10 +27,10 @@
 **Запускайте runtime так:**
 
 ```bash
-ros2 launch robocar_runtime bringup.launch.py ap_estimator_verified:=true laser_rpy:='0 0 0'
+ros2 launch robocar_runtime bringup.launch.py ap_estimator_verified:=true laser_rpy:='0 0 0.037'
 ```
 
-Без `laser_rpy` наши программы ищут препятствия сзади робота, а не спереди: направление они берут из TF.
+Без `laser_rpy` наши программы ищут препятствия сзади робота, а не спереди: направление они берут из TF. Число `0.037` — это 2°: на столько лидар на роботе повёрнут влево. [Как это нашли](../2026-12-24-track-drive/README.md#что-показала-запись)
 
 ## Компас отключён
 
