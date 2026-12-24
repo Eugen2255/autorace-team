@@ -71,19 +71,21 @@
 
 ## Датчики
 
-Утром `check_robocar_sensors` прошёл: `pass: true`, за 30 с не принят 0 сканов из 297. После проверок остановок камера и `/odom` в порядке, а `/scan` не прошёл: спереди слева пробел 12–13,5° вместо 5,7°. Причина не найдена, но в зале лидар [не видит дальних стен](../2026-12-24-floor-drive/README.md#лидар-не-видит-дальних-стен). Ближайший предмет с той стороны — в 37 см от лидара.
+Утром `check_robocar_sensors` прошёл: `pass: true`, за 30 с не принят 0 сканов из 297. После проверок остановок камера и `/odom` в порядке, а `/scan` не прошёл: спереди слева пробел 12–13,5° вместо 5,7°. Причина не найдена, но в зале лидар [не видит дальних стен](../2026-12-24-floor-drive/README.md#лидар-не-видит-дальних-стен). Ближайший предмет с той стороны — в 37 см от лидара. В тот же день [правило исправили](../2026-12-24-far-walls/README.md), и проверка проходит.
 
 ## Как повторить
 
 Робот на подставке, рядом человек у Safety. На роботе, по SSH:
 
 ```bash
-cd $(cat ~/robocar_check_logs/latest) && source ~/robocar_env.sh
-bash start_all.sh $PWD                         # лежит в ../2026-12-24-floor-drive/start
-python3 wheels.py --go --wait 120              # оба мотора: вперёд, назад, два поворота
+source ~/robocar_env.sh; cd ~/autorace_ws/src/autorace-team/evidence/2026-12-24-bench
+bash ../2026-12-24-floor-drive/start/start_all.sh   # Agent, камера, лидар и runtime
+python3 wheels.py --go --wait 120                   # оба мотора: вперёд, назад, два поворота
 python3 stops.py --go --wait 120 --press 55 safety
 python3 stops.py --go --wait 120 silence runtime agent
 ```
+
+Не запускайте копии из `~/robocar_check_logs`, которые остались от утра 24 декабря: по Ctrl+C они могут не выключить моторы.
 
 На компьютере, к которому Pixhawk подключён по USB:
 
