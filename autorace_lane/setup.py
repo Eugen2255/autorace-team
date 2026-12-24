@@ -40,7 +40,7 @@ setup(
     zip_safe=True,
     maintainer="AutoRace team",
     maintainer_email="Eugen2255@users.noreply.github.com",
-    description="Camera lane detection for the AutoRace team.",
+    description="Lane detection, the full-lap controller and the robot tools of the AutoRace team.",
     license="UNLICENSED",
     entry_points={
         "console_scripts": [

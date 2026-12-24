@@ -2,7 +2,7 @@
 <package format="3">
   <name>autorace_lane</name>
   <version>0.1.0</version>
-  <description>Camera lane detection for the AutoRace team.</description>
+  <description>Lane detection, the full-lap controller and the robot tools of the AutoRace team.</description>
   <maintainer email="Eugen2255@users.noreply.github.com">AutoRace team</maintainer>
   <license>UNLICENSED</license>
   <exec_depend>cv_bridge</exec_depend>
