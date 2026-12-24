@@ -2,8 +2,8 @@
 
 ros2 run autorace_lane check_colors
 
-The colour limits were chosen in the simulator. Calibrate the camera first. Then put the robot
-where it meets each thing on the track and enter the name of the thing:
+The limits fit the light of 24 December 2026 on the real track. Calibrate the camera first. Then
+put the robot where it meets each thing and enter the name of the thing:
 
   lane              both tapes, on a straight
   red yellow green  the lamp that is lit, from the start line
@@ -35,14 +35,14 @@ from .detector import DetectorConfig, detect
 from .gate_finish import gate_position, stop_line_distance
 from .inspect_frames import detector_config
 from .parking import marker_colors, marker_mask
-from .start_brake import SIGNAL_HSV, StartBrakeConfig, braking_entry_distance, signal_color
+from .start_brake import LAMP_HUES, StartBrakeConfig, braking_entry_distance, signal_color
 
 
 # Each thing that can be checked and where its colour limits are.
 LIMITS = {
-    "lane": "yellow_lower and white_lower in config/robocar_real.yaml",
-    **dict.fromkeys(SIGNAL_HSV, "SIGNAL_HSV in start_brake.py"),
-    "zone": "braking_entry_distance() in start_brake.py",
+    "lane": "yellow_lower, white_lower and tape_brightness_share in config/robocar_real.yaml",
+    **dict.fromkeys(LAMP_HUES, "LAMP_HUES and LIT_V in start_brake.py"),
+    "zone": "ZONE_HSV in start_brake.py",
     "line": "LINE_HSV in gate_finish.py",
     **dict.fromkeys(("closed", "open"), "gate_position() in gate_finish.py"),
     "marker": "MARKER_HSV in parking.py",
@@ -98,8 +98,17 @@ def look(thing, bgr, settings):
         distance = (braking_entry_distance(bgr, settings.start) if thing == "zone"
                     else stop_line_distance(bgr, settings.camera))
         return distance is not None, "nothing" if distance is None else f"{distance:.2f} m away"
-    seen = signal_color(bgr) if thing in SIGNAL_HSV else gate_position(bgr)
+    if thing in LAMP_HUES:
+        seen = signal_color(bgr)
+        return seen == thing or {seen, thing} == {"red", "yellow"}, seen
+    seen = gate_position(bgr)
     return seen == thing, seen or "nothing"
+
+
+def rescaled(thing, bgr, factor):
+    """The picture as bright as stated. The middle of a lit lamp stays white in a darker one too."""
+    scaled = cv2.convertScaleAbs(bgr, alpha=factor)
+    return np.where(bgr >= 240, bgr, scaled) if thing in LAMP_HUES else scaled
 
 
 def brightness_range(thing, bgr, settings):
@@ -108,8 +117,7 @@ def brightness_range(thing, bgr, settings):
     For a recognised thing they enclose 1. For another one both are the factor nearest to 1
     that would help, or the result is None.
     """
-    good = [look(thing, cv2.convertScaleAbs(bgr, alpha=factor), settings)[0]
-            for factor in BRIGHTNESS]
+    good = [look(thing, rescaled(thing, bgr, factor), settings)[0] for factor in BRIGHTNESS]
     now = len(BRIGHTNESS) // 2
     if not good[now]:
         helpful = BRIGHTNESS[good]

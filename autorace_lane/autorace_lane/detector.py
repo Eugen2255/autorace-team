@@ -33,6 +33,9 @@ class DetectorConfig:
     yellow_upper: tuple[int, int, int] = (42, 255, 255)
     white_lower: tuple[int, int, int] = (0, 0, 232)
     white_upper: tuple[int, int, int] = (179, 35, 255)
+    # On a real track the light changes from place to place. A tape must be at least this share as
+    # bright as the brightest twentieth of the strip, and not less bright than the limits above.
+    tape_brightness_share: float = 0.0
 
     def __post_init__(self):
         if not 0 <= self.roi_top < self.lookahead_y < self.roi_bottom <= 1:
@@ -54,6 +57,8 @@ class DetectorConfig:
             raise ValueError("Invalid ground-projection parameters")
         if not math.isfinite(self.single_tape_timeout_s) or self.single_tape_timeout_s < 0:
             raise ValueError("Invalid single-tape timeout")
+        if not 0 <= self.tape_brightness_share < 1:
+            raise ValueError("tape_brightness_share must be within [0, 1)")
         for lower, upper in (
             (self.yellow_lower, self.yellow_upper),
             (self.white_lower, self.white_upper),
@@ -233,6 +238,15 @@ def follow_visible_tape(rows, yellow, white, config, camera_pitch, half_width):
     return max(candidates, key=lambda item: item[0])
 
 
+def tape_masks(hsv, config):
+    """Masks of the yellow and of the white tape in the strip of the road."""
+    brightest = np.percentile(hsv[::2, ::4, 2], 95)
+    least = int(config.tape_brightness_share * brightest)
+    return [cv2.inRange(hsv, (hue, saturation, max(value, least)), tuple(upper))
+            for (hue, saturation, value), upper in ((config.yellow_lower, config.yellow_upper),
+                                                    (config.white_lower, config.white_upper))]
+
+
 def detect(bgr, config, pitch=0.0, prior_half_width=None):
     if bgr.ndim != 3 or bgr.shape[2] != 3 or min(bgr.shape[:2]) < 2 or bgr.dtype != np.uint8:
         raise ValueError("Expected a BGR8 image of at least 2 by 2 pixels")
@@ -242,8 +256,7 @@ def detect(bgr, config, pitch=0.0, prior_half_width=None):
     hsv = cv2.cvtColor(bgr[top:bottom + 1], cv2.COLOR_BGR2HSV)
     yellow = np.zeros((height, width), dtype=np.uint8)
     white = np.zeros_like(yellow)
-    yellow[top:bottom + 1] = cv2.inRange(hsv, tuple(config.yellow_lower), tuple(config.yellow_upper))
-    white[top:bottom + 1] = cv2.inRange(hsv, tuple(config.white_lower), tuple(config.white_upper))
+    yellow[top:bottom + 1], white[top:bottom + 1] = tape_masks(hsv, config)
 
     rows = np.arange(top, bottom + 1, max(1, round(config.row_step * height)))
     left_observed = np.full(rows.shape, np.nan)

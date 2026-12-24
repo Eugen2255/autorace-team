@@ -42,12 +42,17 @@ class StartBrakeConfig:
 # Where the traffic light may stand in the startup view, as shares of the frame: the race
 # rules put it to the right of the start, the simulator to the left. The road is in between.
 SIGNAL_ROWS = (.24, .52)
-SIGNAL_COLUMNS = ((.12, .45), (.55, .88))
-SIGNAL_HSV = {
-    "red": (((0, 85, 230), (9, 255, 255)), ((170, 85, 230), (179, 255, 255))),
-    "yellow": (((18, 85, 230), (34, 255, 255)),),
-    "green": (((55, 85, 230), (95, 255, 255)),),
+SIGNAL_COLUMNS = ((.05, .45), (.55, .95))
+# A lamp of the simulator is a coloured disc. One of the real light is an LED of 5 mm: three or four
+# pixels, white in the middle, coloured only around it. The yellow one looks red to the camera, so
+# red and yellow are not told apart for certain. Both of them hold the robot.
+LAMP_HUES = {
+    "red": ((0, 12), (165, 179)),
+    "yellow": ((13, 40),),
+    "green": ((50, 95),),
 }
+LIT_V = 200  # the least brightness of a lit lamp, 240 in its middle
+HOUSING_V = 150  # above, below, left and right of a lamp it is darker: its housing
 HOUSING_DISCS = 6  # lamps of one traffic light are at most so many disc sizes apart
 
 
@@ -63,23 +68,42 @@ class Lamp:
         return math.hypot(self.x - other.x, self.y - other.y) <= reach
 
 
+def lamp_color(hsv, x, y, w, h):
+    """Colour of the light around a bright spot, None if it is not a lamp in a dark housing."""
+    def part(top, bottom, left, right):
+        return hsv[max(0, y + top):max(0, y + bottom), max(0, x + left):max(0, x + right)]
+
+    sides = (part(-4, -2, -2, w + 2), part(h + 2, h + 4, -2, w + 2),
+             part(-2, h + 2, -4, -2), part(-2, h + 2, w + 2, w + 4))
+    if (part(0, h, 0, w)[..., 2].max() < 240
+            or any(not side.size or np.median(side[..., 2]) > HOUSING_V for side in sides)):
+        return None
+    hue, saturation, value = np.moveaxis(part(-2, h + 2, -2, w + 2), 2, 0)
+    hues = hue[(saturation >= 85) & (value >= 100)]
+    for color, ranges in LAMP_HUES.items():
+        inside = sum(((low <= hues) & (hues <= high)).sum() for low, high in ranges)
+        if inside >= max(4, .6 * len(hues)):
+            return color
+    return None
+
+
 def lit_lamps(bgr):
-    """Find compact, lit signal discs on both sides of the road ahead."""
+    """Find compact, lit signal lamps on both sides of the road ahead."""
     height, width = bgr.shape[:2]
     scale = max(.25, width * height / (640 * 480))
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     top, bottom = (int(share * height) for share in SIGNAL_ROWS)
     lamps = []
     for columns in SIGNAL_COLUMNS:
         left, right = (int(share * width) for share in columns)
-        hsv = cv2.cvtColor(bgr[top:bottom, left:right], cv2.COLOR_BGR2HSV)
-        for color, limits in SIGNAL_HSV.items():
-            mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
-            for low, high in limits:
-                mask |= cv2.inRange(hsv, low, high)
-            _, _, components, centroids = cv2.connectedComponentsWithStats(mask)
-            for (_, _, w, h, area), (x, y) in zip(components[1:], centroids[1:]):
-                if 6 * scale <= area <= 110 * scale and .45 <= w / h <= 2.2:
-                    lamps.append(Lamp(color, left + x, top + y, max(w, h)))
+        lit = (hsv[top:bottom, left:right, 2] >= LIT_V).astype(np.uint8)
+        _, _, spots, centroids = cv2.connectedComponentsWithStats(lit)
+        for (x, y, w, h, area), (cx, cy) in zip(spots[1:], centroids[1:]):
+            if not (2 <= area <= 110 * scale and .3 <= w / h <= 3.2):
+                continue
+            color = lamp_color(hsv, left + x, top + y, w, h)
+            if color:
+                lamps.append(Lamp(color, left + cx, top + cy, max(w, h)))
     return lamps
 
 
@@ -114,14 +138,19 @@ def signal_color(bgr):
     return SignalWatch().read(bgr)
 
 
+# The brown paint of the braking zone and the yellow stripes on it. On the real track they are
+# half as bright in the shadow, and pale in the glare of the windows.
+ZONE_HSV = (8, 50, 55), (30, 255, 255)
+
+
 def braking_entry_distance(bgr, config):
     """Project the near edge of the brown braking patch onto the road, in metres."""
     height, width = bgr.shape[:2]
     top, bottom = int(.45 * height), int(.83 * height)
     roi = bgr[top:bottom, int(.30 * width):int(.70 * width)]
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    brown = cv2.inRange(hsv, (12, 65, 90), (29, 145, 170))
-    covered = (brown != 0).mean(axis=1) >= .64
+    zone = cv2.inRange(hsv, *ZONE_HSV)
+    covered = (zone != 0).mean(axis=1) >= .64
     rows = np.flatnonzero(covered)
     if len(rows) < 5 or rows[-1] >= len(covered) - 2:
         return None

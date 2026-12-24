@@ -57,7 +57,7 @@ def test_tells_how_much_brighter_a_dark_picture_should_be():
 
 def test_names_what_is_seen_instead():
     good, _, text = judge("green", [picture("red")], SETTINGS)
-    assert not good and "The nodes see: red" in text and "SIGNAL_HSV" in text
+    assert not good and "The nodes see: red" in text and "LAMP_HUES" in text
     assert "Another brightness does not help" in text
 
 

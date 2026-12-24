@@ -17,24 +17,33 @@
     camera_pitch_rad: 0.1774
     camera_focal_width_ratio: 0.3776
 
-# Colours of the tapes in OpenCV HSV: hue 0-179, saturation 0-255, brightness 0-255. These are
-# the simulator's limits. Check them and the other colours on the track, after the calibration:
+# Colours of the tapes in OpenCV HSV: hue 0-179, saturation 0-255, brightness 0-255. Measured on
+# the track on 24 December 2026: evidence/2026-12-24-real-colours. By the windows the picture is
+# twice as dark as at the start, so the limit of the brightness follows the picture: a tape is at
+# least tape_brightness_share as bright as the brightest parts of the road, and never darker than
+# the third number. Check the colours again when the light changes:
 #   ros2 run autorace_lane check_colors
 lane_detector:
   ros__parameters:
-    yellow_lower: [18, 115, 120]
-    yellow_upper: [42, 255, 255]
-    white_lower: [0, 0, 160]
-    white_upper: [179, 35, 255]
+    yellow_lower: [10, 58, 60]
+    yellow_upper: [30, 255, 255]
+    white_lower: [0, 0, 60]
+    white_upper: [179, 50, 255]
+    tape_brightness_share: 0.70
+    # In the glare of the windows the yellow tape looks white for two metres on end. The width of
+    # the lane, measured by both tapes, serves for so long: 30 s are 3 m at the real speed.
+    single_tape_timeout_s: 30.0
 
 autorace_lap:
   ros__parameters:
-    # The regulations allow a blue, green or white marker on the occupied cell.
-    # Keep only the colour used on the track once it is known.
-    parking_marker_colors: ["green", "blue", "white"]
-    # The lidar corrects the odometry by the three roadworks blocks. Set to false if the blocks
-    # on the track do not stand where they do in the simulator.
-    correct_by_blocks: true
+    # The regulations allow a blue, green or white marker on the occupied cell. The floor of the
+    # cells and the walls of the hall are blue, so blue tells nothing. The lidar sees a marker of
+    # any colour.
+    parking_marker_colors: ["green", "white"]
+    # The lidar can correct the odometry by the three roadworks blocks, but only if they stand
+    # where they do in the simulator. On the track they stand 20 cm farther along the lane
+    # (evidence/2026-12-24-real-colours): they would move the robot's place by those 20 cm.
+    correct_by_blocks: false
 
 # Used with camera_driver:=v4l2_camera. 640 x 480 is the size measured on the robot
 # (about 30 Hz on 22 December 2026) and the size recognition was tuned on in the simulator.

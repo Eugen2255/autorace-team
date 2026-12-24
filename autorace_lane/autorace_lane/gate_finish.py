@@ -28,7 +28,7 @@ class GateFinishConfig:
     arc_radius_m: float = .4175
     finish_x_m: float = 1.05
     max_angular_rps: float = .75
-    arm_x_m: float = 1.02  # the arm of the barrier, 38 cm behind the stop line
+    arm_x_m: float = 1.02  # the arm of the barrier in the simulator, 38 cm behind the stop line
 
     def __post_init__(self):
         if not all(math.isfinite(v) and v > 0 for v in vars(self).values()):
@@ -40,7 +40,10 @@ class GateFinishConfig:
 # The stop line is 38 mm thick. The strokes of the word painted 13 cm before it are 10 mm
 # thick, and close to the camera they merge into a white band too.
 MIN_LINE_THICKNESS_M = .02
-LINE_HSV = (0, 0, 160), (179, 45, 255)  # as bright as the white tape in lane_detector_2026.yaml
+LINE_HSV = (0, 0, 130), (179, 50, 255)
+# Slopes of the line in the picture that are tried. A robot turned by 5 degrees sees the line
+# with a slope of 0.03 far away and of 0.06 close to it.
+LINE_SLOPES = 0., -.03, .03, -.06, .06, -.09, .09
 
 
 def stop_line_distance(bgr, camera=CameraModel()):
@@ -49,15 +52,24 @@ def stop_line_distance(bgr, camera=CameraModel()):
     top = int(.55 * h)
     roi = bgr[top:int(.98 * h), int(.27 * w):int(.73 * w)]
     white = cv2.inRange(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV), *LINE_HSV)
-    rows = np.flatnonzero((white != 0).mean(axis=1) >= .75)
-    for band in reversed(np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)):
-        if len(band) < 6 or band[-1] >= len(white) - 2:
-            continue
-        near, far = (camera.road_point(.5, (row + top + .5) / h, h / w)
-                     for row in (band[-1], band[0]))
-        if near and far and far[0] - near[0] >= MIN_LINE_THICKNESS_M:
-            return near[0] if .11 <= near[0] <= .67 else None
-    return None
+    height, width = white.shape
+    widest, distance = 0, None
+    for slope in LINE_SLOPES:
+        # Turned back by the slope about the middle column, the line lies along the rows.
+        level = white if not slope else cv2.warpAffine(
+            white, np.float32([[1, 0, 0], [-slope, 1, slope * width / 2]]), (width, height),
+            flags=cv2.INTER_NEAREST)
+        rows = np.flatnonzero((level != 0).mean(axis=1) >= .75)
+        for band in reversed(np.split(rows, np.flatnonzero(np.diff(rows) > 2) + 1)):
+            if len(band) < 6 or band[-1] >= height - 2:
+                continue
+            near, far = (camera.road_point(.5, (row + top + .5) / h, h / w)
+                         for row in (band[-1], band[0]))
+            if near and far and far[0] - near[0] >= MIN_LINE_THICKNESS_M:
+                if len(band) > widest:
+                    widest, distance = len(band), near[0]
+                break
+    return distance if distance is not None and .11 <= distance <= .67 else None
 
 
 def gate_position(bgr):
@@ -83,14 +95,21 @@ def gate_position(bgr):
     return "open" if raised else None
 
 
-def arm_in_scan(points, config):
-    """Whether the lidar sees the flag of the lowered arm; points are in the lane's frame.
+# The arm is 38 cm behind the stop line in the simulator and was 21 cm behind it on the real track.
+# Nothing else stands in the lane there.
+ARM_BEHIND_LINE_M = .10, .52
 
-    The arm itself is below the scan plane. Its flag reaches the plane and stands in the
-    lane; the post beside the lane does not count.
+
+def arm_in_scan(points, config):
+    """Progress at which the lidar sees the flag of the lowered arm, None if it is not there.
+
+    The points are in the lane's frame. The arm itself is below the scan plane. Its flag reaches
+    the plane and stands in the lane; the post beside the lane does not count.
     """
     x, y = points.T
-    return np.count_nonzero((abs(x - config.arm_x_m) <= .10) & (abs(y) <= .16)) >= 2
+    near, far = (config.stop_line_m + behind for behind in ARM_BEHIND_LINE_M)
+    flag = (x >= near) & (x <= far) & (abs(y) <= .16)
+    return float(np.median(x[flag])) if np.count_nonzero(flag) >= 2 else None
 
 
 def final_route(config):
@@ -194,6 +213,7 @@ class GateFinish:
         self.line_seen = False
         self.closed_seen = self.arm_seen = False  # by the camera and by the lidar
         self.closed_seen_here = False  # by the camera from the place where the robot stands
+        self.arm_x = config.arm_x_m  # until the lidar sees where it is
         self.stop_progress = config.approach_limit_m
         self.shift = 0.  # correction of the progress by the stop line
         self.lane = LaneAxis(config.lane_search_m)
@@ -216,13 +236,13 @@ class GateFinish:
     def is_past_the_arm(self):
         """Whether the whole robot has left the barrier behind."""
         return (self.stage == "to_finish"
-                and self.route[self.index, 4] >= self.config.arm_x_m + BEHIND_AXLE_M)
+                and self.route[self.index, 4] >= self.arm_x + BEHIND_AXLE_M)
 
     def watches_the_arm(self):
         """Whether the arm still decides: at the line and while the robot can stop before it."""
         return self.stage in ("waiting_gate", "backing_up") or (
             self.stage == "to_finish"
-            and self.route[self.index, 4] <= self.config.arm_x_m - LAST_STOP_M)
+            and self.route[self.index, 4] <= self.arm_x - LAST_STOP_M)
 
     def observe(self, distance, position, progress, stamp):
         self.observe_line(distance, progress)
@@ -248,7 +268,9 @@ class GateFinish:
         # On the approach the place of the arm is known as soon as the stop line is seen.
         if not (self.watches_the_arm() or self.stage == "approach" and self.line_seen):
             return
-        lowered = arm_in_scan(self.lane.points(points) + (self.shift, 0.), self.config)
+        place = arm_in_scan(self.lane.points(points) + (self.shift, 0.), self.config)
+        lowered = place is not None
+        self.arm_x = place if lowered else self.arm_x
         self.lately["lidar"].append(lowered)
         self.arm.go_on(lowered, stamp)
         self.arm_seen |= self.arm.lasts(.1, stamp)
