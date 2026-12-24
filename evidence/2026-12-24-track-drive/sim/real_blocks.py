@@ -9,6 +9,16 @@ import sys
 # Measured by the lidar on 24 December 2026. Each block: x from, x to, y of its inner face, and the side it reaches to.
 AFTERNOON = {"work_block_1": (-.659, -.534, 1.842, 1), "work_block_2": (-1.068, -.943, 1.568, -1),
              "work_block_3": (-1.484, -1.359, 1.845, 1)}
+# Where they stood in the whole lap of the evening, by the lidar on the true way of the robot.
+EVENING = {"work_block_1": (-.489, -.390, 1.860, 1), "work_block_2": (-.936, -.839, 1.583, -1),
+           "work_block_3": (-1.269, -1.176, 1.856, 1)}
+
+
+def mirror(blocks):
+    """The same with the first block on the left: the middle of the lane is at y = 1.72."""
+    return {name: (x0, x1, round(3.44 - y, 3), -side) for name, (x0, x1, y, side) in blocks.items()}
+
+
 LAYOUTS = {
     # When people pushed the robot around the track, an hour before its own drives.
     "noon": {"work_block_1": (-.452, -.345, 1.78, 1), "work_block_2": (-.963, -.835, 1.60, -1),
@@ -18,8 +28,9 @@ LAYOUTS = {
     # The same blocks after the place of the robot has been corrected by the lane.
     "corrected": {"work_block_1": (-.518, -.393, 1.904, 1), "work_block_2": (-.953, -.828, 1.625, -1),
                   "work_block_3": (-1.345, -1.220, 1.952, 1)},
-    # The same with the first block on the left: the middle of the lane is at y = 1.72.
-    "mirrored": {name: (x0, x1, round(3.44 - y, 3), -side) for name, (x0, x1, y, side) in AFTERNOON.items()},
+    "mirrored": mirror(AFTERNOON),
+    "evening": EVENING,
+    "evening-mirrored": mirror(EVENING),
 }
 WIDE = .25
 SIZE = "0.085 0.180 0.200"  # of a block in the world of the course

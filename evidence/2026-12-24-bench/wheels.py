@@ -1,4 +1,4 @@
-"""Wheel test on a stand: forward, back, left, right at the lowest speeds, then disarm.
+"""Wheel test on a stand: forward, back, left, right at 0.10 m/s or at --speed, then disarm.
 
 Without --go nothing is armed or moved: the commands go to a topic that nobody reads.
 """
@@ -15,7 +15,8 @@ from rclpy.qos import qos_profile_sensor_data
 from std_srvs.srv import SetBool, Trigger
 
 HOLD, GUIDED = 4, 15
-STEPS = (("forward", .10, 0., 10.), ("back", -.10, 0., 10.), ("turn left", 0., .30, 4.), ("turn right", 0., -.30, 4.))
+SPEED = .10  # m/s
+STEPS = (("forward", 1, 0., 10.), ("back", -1, 0., 10.), ("turn left", 0, .30, 4.), ("turn right", 0, -.30, 4.))
 
 
 class Stop(Exception):
@@ -26,6 +27,7 @@ class Wheels(Node):
     def __init__(self, go):
         super().__init__("wheel_test")
         self.go, self.status, self.status_at, self.odom = go, None, 0., []
+        self.too_fast = .25  # m/s
         self.out = self.create_publisher(TwistStamped, "/cmd_vel" if go else "/wheel_test_rehearsal", 1)
         self.create_subscription(Status, "/ap/status", self.on_status, qos_profile_sensor_data)
         self.create_subscription(Odometry, "/odom", lambda m: self.odom.append(m.twist.twist), 1)
@@ -91,7 +93,7 @@ class Wheels(Node):
             self.spin(.05)
             if self.go and (why := self.outside_stop()):
                 raise Stop(f"stopped from outside during '{name}': {why}")
-            if self.odom and (abs(self.odom[-1].linear.x) > .25 or abs(self.odom[-1].angular.z) > 1.):
+            if self.odom and (abs(self.odom[-1].linear.x) > self.too_fast or abs(self.odom[-1].angular.z) > 1.):
                 raise Stop(f"too fast during '{name}': {self.odom[-1].linear.x:+.2f} m/s {self.odom[-1].angular.z:+.2f} rad/s")
             if self.odom and time.monotonic() - said >= 2.:
                 said = time.monotonic()
@@ -110,10 +112,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--go", action="store_true")
     parser.add_argument("--wait", type=float, default=40., help="seconds given to the person at Safety")
+    parser.add_argument("--speed", type=float, default=SPEED, help="m/s, at most 0.30")
     args = parser.parse_args()
+    if not 0 < args.speed <= .30:
+        parser.error("the speed must be above 0 and at most 0.30 m/s")
     go = args.go
     rclpy.init()
     node = Wheels(go)
+    node.too_fast = max(node.too_fast, args.speed + .10)
     ours = False  # only what this script armed is disarmed by it
     try:
         if not node.wait(lambda: True, 5.):
@@ -142,8 +148,8 @@ def main():
                     raise Stop("disarmed from outside while waiting for Safety")
             print("Safety is released, starting in 8 s", flush=True)
             node.spin(8.)
-        for step in STEPS:
-            node.drive(*step)
+        for name, way, w, seconds in STEPS:
+            node.drive(name, way * args.speed, w, seconds)
         print("ALL STEPS DONE", flush=True)
     except (Stop, KeyboardInterrupt) as reason:
         print("STOP:", reason, flush=True)

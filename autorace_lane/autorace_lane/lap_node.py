@@ -64,7 +64,7 @@ OFF_ROUTE_PATIENCE_S = 1.5
 BLOCK_PATIENCE_S = 2.5  # then all three blocks vote for the layout
 BLOCK_GUESS_S = 6.
 SURVEY_SCANS = 5
-LANE_MAP_PHASES = "to_bumps", "bumps", "to_roadworks", "to_parking"
+LANE_MAP_PHASES = "to_bumps", "bumps", "to_roadworks", "roadworks", "to_parking", "to_gate"
 LANE_MAP_NS = 1_000_000_000  # how often the place is corrected by the lane
 # In ticks of a commanded motion, 20 a second. An obstacle at the very edge of the outline is
 # in one scan and not in the next, so it is gone only after CLEAR_TICKS without it.
@@ -150,6 +150,10 @@ class LapController(Node):
         ).value)
         self.start_config = StartBrakeConfig(
             cruise_mps=self.speed["start"],
+            # How far past the near edge of the braking zone the axle is to stop.
+            stop_inside_m=self.declare_parameter(
+                "stop_inside_m", StartBrakeConfig.stop_inside_m,
+                descriptor=ParameterDescriptor(read_only=True)).value,
             camera_height_m=self.camera.height_m, camera_forward_m=self.camera.forward_m,
             camera_pitch_rad=self.camera.pitch_rad,
             camera_focal_width_ratio=self.camera.focal_width_ratio,
@@ -188,7 +192,7 @@ class LapController(Node):
         """Forget the last attempt: the next one begins at the start line with a red light."""
         self.start = StartBrake(self.start_config)
         self.start_lane = LaneAxis(START_LANE_SEARCH_M)
-        self.lane_map, self.mapped_ns, self.is_in_lane = LaneMap(), 0, False
+        self.lane_map, self.mapped_ns = LaneMap(), 0
         self.parking = Parking(self.parking_config)
         self.gate = GateFinish(self.gate_config)
         self.pid.reset()
@@ -266,10 +270,7 @@ class LapController(Node):
         self.move_to(raw, np.add(place, CORRECTION_GAIN * np.array([fix.dx, fix.dy, fix.dyaw])))
 
     def watch_lane(self, raw, now):
-        """Correct the place by the bends of the lane where the blocks cannot tell it.
-
-        Between the blocks the camera may take their edges for tapes.
-        """
+        """Correct the place by the lane where the blocks cannot tell it."""
         if self.correct_by_blocks or self.phase not in LANE_MAP_PHASES:
             return
         self.lane_map.drive(raw)
@@ -282,8 +283,13 @@ class LapController(Node):
     def correct_by_lane(self, raw):
         place = self.global_pose(raw)
         fix = self.lane_map.fix(raw, place)
-        if fix is not None:
-            self.move_to(raw, np.add(place, (fix.dx, fix.dy, fix.dyaw)))
+        if fix is None:
+            return
+        found = np.add(place, (fix.dx, fix.dy, fix.dyaw))
+        self.move_to(raw, found)
+        if isinstance(self.slalom, SeenSlalom):
+            self.slalom = self.slalom.seen_from(
+                section_pose(place, ROADWORKS), section_pose(found, ROADWORKS))
 
     def move_to(self, raw, place):
         """Take the robot to be at this place on the track."""
@@ -302,6 +308,9 @@ class LapController(Node):
                 self.paths[phase], LOST_LANE_MPS if phase == "bumps" else self.speed[phase])
         self.last_frame = self.last_scan = 0
         self.lane_middles.clear()  # they belong to the section before
+        if phase == "to_gate":
+            self.lane_map.forget()  # the odometry has turned while the robot was parking
+        self.mapped_ns = 0  # a section begins with the best place there is
         self.entered_ns = self.last_time
 
     def observation(self):
@@ -423,9 +432,6 @@ class LapController(Node):
 
     def find_first_block(self, now):
         waited = (now - self.entered_ns) / 1e9
-        if not self.correct_by_blocks and not self.is_in_lane:
-            self.correct_by_lane(self.sensors.odometry[-1])
-            self.is_in_lane = True
         scan = self.sensors.scan
         if scan.stamp == self.last_scan:
             return

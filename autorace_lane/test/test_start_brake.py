@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import cv2
 import pytest
 from rclpy.time import Time
+import yaml
 
 from autorace_lane.start_brake import (
     SignalWatch, StartBrake, StartBrakeConfig, braking_entry_distance, lit_lamps,
@@ -17,6 +18,8 @@ from autorace_lane.watchdog import LaneSample
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "start_brake_frames"
 CONFIG = StartBrakeConfig()
+REAL = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "config" / "robocar_real.yaml").read_text())
 
 
 @pytest.mark.parametrize("color", ["red", "yellow", "green"])
@@ -127,6 +130,28 @@ def test_brakes_to_latched_stop_and_requires_fresh_inputs():
     assert mission.command_speed(target - .005, .05, True) == 0
     assert mission.state == "stopped"
     assert mission.command_speed(2.6, .1, True) == 0
+
+
+@pytest.mark.parametrize("late_s", [.1, .2, .3, .4])
+@pytest.mark.parametrize("cruise_mps", [.10, .20, .30])
+def test_real_robot_stops_well_inside_the_zone_although_its_wheels_answer_late(
+        cruise_mps, late_s):
+    settings = REAL["autorace_lap"]["ros__parameters"]
+    mission = StartBrake(StartBrakeConfig(
+        cruise_mps=cruise_mps, stop_inside_m=settings["stop_inside_m"]))
+    mission.state = "accelerating"
+    edge, tick = .16 + 2.38, .05
+    travel, sent = -settings["start_behind_m"], 0.
+    on_the_way = deque([0.] * round(late_s / tick))
+    for _ in range(1200):
+        ahead = edge + .02 - travel  # as on the real track: the edge seems 2 cm farther
+        mission.observe_zone(travel, ahead if .18 <= ahead <= .70 else None)
+        asked = mission.command_speed(travel, tick, True)
+        sent += max(-.25 * tick, min(.25 * tick, asked - sent))  # the ramp of the runtime
+        on_the_way.append(sent)
+        travel += on_the_way.popleft() * tick
+    assert mission.state == "stopped"
+    assert .10 < travel - edge < .36 - .05
 
 
 @pytest.mark.parametrize("sightings", [

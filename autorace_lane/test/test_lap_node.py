@@ -16,12 +16,12 @@ from autorace_lane.controller import LanePID, PIDConfig
 from autorace_lane.enable_switch import EnableSwitch
 from autorace_lane.gate_finish import GateFinishConfig
 from autorace_lane.landmarks import block_centres
-from autorace_lane.lap_node import SPEED, ZONE_EDGE_X, LapController
+from autorace_lane.lap_node import SPEED, ZONE_EDGE_X, LapController, section_pose
 from autorace_lane.lap_paths import GATE, PARKING, ROADWORKS, START, connections
 from autorace_lane.parking import ParkingConfig
 from autorace_lane.roadworks import (
     RoadworksConfig, SeenBlock, SeenSlalom, first_block_side, likely_block_side, path_at,
-    seen_blocks,
+    seen_blocks, to_local,
 )
 from autorace_lane.section_sensors import PlanarPose
 from autorace_lane.start_brake import StartBrakeConfig
@@ -564,10 +564,12 @@ def test_displaced_blocks_are_judged_together(lap, side, shift):
 
 
 # The near faces of the blocks on the real track, metres along the section, and their edges at the
-# way past them: in the drive of 24 December 2026 that failed here, and an hour before it.
+# way past them: in the drive of 24 December 2026 that failed here, an hour before it and in the
+# whole lap of the evening.
 REAL_BLOCKS = {
     "failed": ((.764, -.122, -.32), (1.173, .152, .36), (1.589, -.125, -.30)),
     "earlier": ((.575, -.06, -.31), (1.065, .12, .37), (1.52, -.06, -.30)),
+    "whole lap": ((.620, -.140, -.33), (1.069, .137, .33), (1.406, -.136, -.33)),
 }
 
 
@@ -584,14 +586,16 @@ def test_way_past_the_blocks_where_they_really_stand(lap, layout, mirrored):
         (near, y) for near, inner, outer in blocks for y in np.linspace(inner, outer, 12)
     ]), *ROADWORKS))
     body = [(x, y) for x in np.linspace(-.205, .076, 12) for y in (-.11, .11)]
-    nearest, widest = 1., 0.
+    nearest, to_tape = 1., 1.
 
     def past():
-        nonlocal nearest, widest
-        pose = lap_node.section_pose(lap.global_pose(lap.sensors.odometry[-1]), ROADWORKS)
+        nonlocal nearest, to_tape
+        pose = section_pose(lap.global_pose(lap.sensors.odometry[-1]), ROADWORKS)
         corners = from_local(np.array(body), *pose)
         gaps = np.linalg.norm(corners[:, None] - np.array(outline)[None], axis=2)
-        nearest, widest = min(nearest, gaps.min()), max(widest, abs(corners[:, 1]).max())
+        half_width = np.interp(corners[:, 0], (0., .42), (.245, .32))  # the lane widens there
+        nearest = min(nearest, gaps.min())
+        to_tape = min(to_tape, (half_width - abs(corners[:, 1])).min())
         return lap.phase == "to_parking"
 
     commands = drive(lap, 60., until=past)
@@ -599,8 +603,8 @@ def test_way_past_the_blocks_where_they_really_stand(lap, layout, mirrored):
     assert lap.first_block == -mirrored
     assert min(linear for linear, _ in commands) >= 0.  # it has not had to back up
     assert max(abs(angular) for _, angular in commands) <= .30 + 1e-9
-    assert nearest > .010  # between the widest block and the tape there are 8 cm to spare in all
-    assert widest < .245  # the tape
+    assert nearest > .020
+    assert to_tape > .020
 
 
 def test_lane_puts_the_robot_back_into_its_place_before_the_blocks(lap):
@@ -618,7 +622,7 @@ def test_lane_puts_the_robot_back_into_its_place_before_the_blocks(lap):
     assert math.remainder(yaw - ROADWORKS[2], math.tau) == pytest.approx(.04)
 
 
-def test_lane_is_watched_on_the_way_but_not_between_the_blocks(lap):
+def test_lane_is_watched_on_the_way_and_between_the_blocks_but_not_in_the_parking(lap):
     lap.correct_by_blocks, lap.lane_map = False, Mock()
     lap.lane_map.fix.return_value = None
     lap.new_middles = Mock(side_effect=lambda: iter([(.35, .01, "pose", True)]))
@@ -630,7 +634,29 @@ def test_lane_is_watched_on_the_way_but_not_between_the_blocks(lap):
     lap.lane_map.fix.assert_called_once()  # once a second is enough
     lap.phase = "roadworks"
     lap.watch_lane(raw, NOW + 2_000_000_000)
-    assert lap.lane_map.observe.call_count == 2
+    lap.phase = "parking"
+    lap.watch_lane(raw, NOW + 4_000_000_000)
+    assert lap.lane_map.observe.call_count == 3
+    lap.enter("to_gate")  # what was seen before the parking does not count any more
+    lap.lane_map.forget.assert_called_once()
+    lap.watch_lane(raw, NOW + 6_000_000_000)
+    assert lap.lane_map.observe.call_count == 4
+
+
+def test_blocks_stay_where_the_lidar_saw_them_when_the_lane_corrects_the_place(lap):
+    blocks = tuple(SeenBlock(.60 + .4 * k, .12, side) for k, side in enumerate((-1, 1, -1)))
+    lap.slalom, lap.lane_map = SeenSlalom(blocks, .10, .75), Mock()
+    lap.lane_map.fix.return_value = SimpleNamespace(dx=.02, dy=-.03, dyaw=.05)
+    raw = lap.sensors.odometry[-1]
+
+    def from_the_robot():
+        here = section_pose(lap.global_pose(raw), ROADWORKS)
+        return to_local(np.array([(b.near_m, b.side * b.inner_m) for b in lap.slalom.blocks]), *here)
+
+    before = from_the_robot()
+    lap.correct_by_lane(raw)
+    assert from_the_robot() == pytest.approx(before)
+    assert lap.slalom.blocks[0].near_m != pytest.approx(blocks[0].near_m, abs=.01)
 
 
 def test_way_leaves_more_room_to_the_blocks_at_every_new_attempt():
@@ -638,7 +664,7 @@ def test_way_leaves_more_room_to_the_blocks_at_every_new_attempt():
     way = SeenSlalom(blocks, .10, .75)
     aside = [abs(gain) for gain, *_ in (way.shifts()[0], way.farther().shifts()[0])]
     assert aside[1] > aside[0] + .008
-    assert way.farther().farther().farther().farther().share == pytest.approx(1.25)
+    assert way.farther().farther().farther().share == pytest.approx(1.05)
 
 
 def test_blocks_are_found_in_the_scan_of_the_drive_that_failed():

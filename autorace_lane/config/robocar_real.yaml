@@ -31,7 +31,7 @@ lane_detector:
     white_upper: [179, 50, 255]
     tape_brightness_share: 0.70
     # In the glare of the windows the yellow tape looks white for two metres on end. The width of
-    # the lane, measured by both tapes, serves for so long: 30 s are 3 m at the real speed.
+    # the lane, measured by both tapes, serves for so long: 30 s are 3 to 4.5 m of the way.
     single_tape_timeout_s: 30.0
 
 autorace_lap:
@@ -41,11 +41,16 @@ autorace_lap:
     # the traffic light of the real track is outside the picture. The braking zone corrects an
     # error of up to 10 cm.
     start_behind_m: 0.23
+    # The axle is to stop so far past the near edge of the braking zone, which is 36 cm long. The
+    # robot rolls on, because its wheels answer late: at 0.10 m/s on the track it stood 4 cm farther
+    # than asked, and at 0.30 m/s it may be 5 to 15 cm.
+    stop_inside_m: 0.14
     # The runtime turns no faster than 0.30 rad/s. The robot slows down where it needs more.
     max_turn_rps: 0.30
-    # All sections but the first straight. There the robot drives at 0.30 m/s if the runtime and
-    # MOT_THR_MAX of the Pixhawk let it.
-    max_speed_mps: 0.10
+    # The fastest on all sections but the first straight, where the robot drives at 0.30 m/s. The
+    # runtime of the course cuts both to 0.10 until its limit and MOT_THR_MAX of the Pixhawk are
+    # raised (evidence/2026-12-24-fast-lap). The lap is as clean then, but longer than 240 s.
+    max_speed_mps: 0.15
     # The regulations allow a blue, green or white marker on the occupied cell. The floor of the
     # cells and the walls of the hall are blue, so blue tells nothing. The lidar sees a marker of
     # any colour.

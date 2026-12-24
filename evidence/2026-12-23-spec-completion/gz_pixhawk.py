@@ -4,10 +4,13 @@ It offers the DDS interface of Rover 4.7.2 used by the runtime: time, pose, spee
 the mode service. The mode is reported as AP_DDS_Client.cpp does it: compared every 0.1 s,
 published on a change, otherwise twice a second. The controllers live on the simulator's time
 and the runtime on the system's, hence the new stamps on commands and scans.
+WHEEL_LAG_S in the environment makes the wheels answer later: 0.2 s on the real robot.
 """
 
+from collections import deque
 import json
 import math
+import os
 import sys
 import time
 
@@ -30,6 +33,7 @@ HOLD, GUIDED = 4, 15
 MODE_DELAY_S = .1
 # A longer step in one sample: the robot was carried by hand, its wheels have not turned.
 CARRIED_M, CARRIED_RAD = .10, .30
+LAG_NS = round(float(os.environ.get("WHEEL_LAG_S", 0)) * 1e9)
 
 
 class Pixhawk(Node):
@@ -40,6 +44,7 @@ class Pixhawk(Node):
         self.boot_ns = time.monotonic_ns() - 100 * 10**9
         self.mode, self.reported = HOLD, (None, 0.)
         self.modes = []
+        self.late = deque()  # commands that the wheels have not followed yet
         self.safety_off = True
         self.seen, self.moved = None, (0., 0., 0.)  # the last pose; from Gazebo's to the wheels'
         parallel, sensor = ReentrantCallbackGroup(), qos_profile_sensor_data
@@ -60,7 +65,8 @@ class Pixhawk(Node):
         self.create_service(ModeSwitch, "/ap/mode_switch", self.on_mode_switch,
                             callback_group=MutuallyExclusiveCallbackGroup())
         self.create_service(SetBool, "/pixhawk/safety", self.on_safety, callback_group=parallel)
-        for period, callback in ((.05, self.publish_time), (.05, self.hold), (.1, self.report)):
+        for period, callback in ((.05, self.publish_time), (.05, self.hold), (.1, self.report),
+                                 (.01, self.follow_late)):
             self.create_timer(period, callback, clock=self.steady, callback_group=parallel)
 
     def boot_time(self):
@@ -122,8 +128,19 @@ class Pixhawk(Node):
         self.wheels_pub.publish(msg)
 
     def on_command(self, msg):
-        if self.mode == GUIDED and self.safety_off:
+        if self.mode != GUIDED or not self.safety_off:
+            return
+        if LAG_NS:
+            due = self.get_clock().now().nanoseconds + LAG_NS
+            self.late.append((due, msg.twist.linear.x, msg.twist.angular.z))
+        else:
             self.drive(msg.twist.linear.x, msg.twist.angular.z)
+
+    def follow_late(self):
+        while self.late and self.late[0][0] <= self.get_clock().now().nanoseconds:
+            _, linear, angular = self.late.popleft()
+            if self.mode == GUIDED and self.safety_off:
+                self.drive(linear, angular)
 
     def hold(self):
         if self.mode != GUIDED or not self.safety_off:

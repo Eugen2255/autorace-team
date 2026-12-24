@@ -56,13 +56,14 @@ class SeenBlock:
 
 
 BLOCK_DEPTH_M = .125  # the lidar sees the near face only; the blocks of the real track are 11-13 cm
-TAPE_M = .245  # from the middle of the lane to its tapes
+TAPE_M = .32  # from the middle of the lane to its tapes, on the real track too
 # The path leaves the middle of the lane by this share of the way to the middle of the gap between
 # a block and the tape. It moves aside from LATE_M before the far side of a block to EARLY_M past
 # the near face of the next one: there the robot is nearly on the other side already. Chosen in a
-# model of the robot with the limits of its runtime, for six layouts of the blocks.
-MIDDLE_SHARE, FARTHEST_SHARE = .80, 1.25
-EARLY_M, LATE_M = .08, .06
+# model of the robot with the limits and the delay of the real one, for nine layouts of the blocks
+# and a place on the track that is 1.5 cm and 1.5 degrees off.
+MIDDLE_SHARE, FARTHEST_SHARE = .90, 1.05
+EARLY_M, LATE_M = .14, .10
 REAR_M = .22  # behind the axle: so far past the last block the robot is clear of it
 
 
@@ -102,6 +103,20 @@ class SeenSlalom:
                                      block.side)
             return block
         return replace(self, blocks=tuple(map(update, self.blocks)))
+
+    def seen_from(self, supposed, found):
+        """The same way when the robot is found to stand elsewhere than it was supposed to.
+
+        The lidar has measured the blocks from the robot, so they move together with it.
+        """
+        turn = found[2] - supposed[2]
+        cosine, sine = math.cos(turn), math.sin(turn)
+
+        def move(block):
+            ahead, left = block.near_m - supposed[0], block.side*block.inner_m - supposed[1]
+            return SeenBlock(found[0] + cosine*ahead - sine*left,
+                             block.side * (found[1] + sine*ahead + cosine*left), block.side)
+        return replace(self, blocks=tuple(map(move, self.blocks)))
 
 
 SAME_BLOCK_M, NEW_SCAN_GAIN = .15, .2
