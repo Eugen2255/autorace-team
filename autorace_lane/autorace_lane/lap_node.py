@@ -25,7 +25,9 @@ from std_msgs.msg import String
 
 from .controller import LanePID, PIDConfig
 from .enable_switch import EnableSwitch
-from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
+from .gate_finish import (
+    GateFinish, GateFinishConfig, gate_position, stop_line_distance, striped_flag_position,
+)
 from .guard import velocity_message
 from .landmarks import find_place
 from .lane_axis import LaneAxis
@@ -594,10 +596,10 @@ class LapController(Node):
             sample = self.observation()
             if sample is not None:
                 image, frame_pose, stamp = sample
-                position = gate_position(image)
+                position = self.gate.observe(
+                    stop_line_distance(image, self.camera), gate_position(image),
+                    section_pose(frame_pose, GATE)[0], stamp, striped_flag_position(image))
                 self.status("barrier", position or "unknown")
-                self.gate.observe(stop_line_distance(image, self.camera), position,
-                                  section_pose(frame_pose, GATE)[0], stamp)
             if self.sensors.scan.stamp != self.last_scan:
                 self.last_scan = self.sensors.scan.stamp
                 self.gate.observe_arm(self.survey_points(GATE), self.last_scan)

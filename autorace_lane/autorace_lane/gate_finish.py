@@ -95,6 +95,64 @@ def gate_position(bgr):
     return "open" if raised else None
 
 
+# On the real track the flag has red and white stripes. The red of a raised flag is paler: there it
+# has a saturation of 110, a lowered one 140-200.
+STRIPE_RED_HSV = ((0, 95, 90), (10, 255, 255)), ((165, 95, 90), (179, 255, 255))
+WHITE_SATURATION, WHITE_SHARE = 70, .8  # at most; and at least so bright as the red beside it
+MIN_STRIPE_PX = 45  # in a picture of 640 x 480, as the areas in gate_position()
+MAX_STRIPES = 24  # the largest red spots that are looked at
+
+
+def flag_stripes(bgr):
+    """Mask of the red stripes with a white one beside them and another red one behind that."""
+    height, width = bgr.shape[:2]
+    scale = width * height / (640 * 480)
+    hsv = cv2.cvtColor(bgr[:int(.62 * height)], cv2.COLOR_BGR2HSV)
+    red = cv2.inRange(hsv, *STRIPE_RED_HSV[0]) | cv2.inRange(hsv, *STRIPE_RED_HSV[1])
+    red = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    _, labels, stats, centres = cv2.connectedComponentsWithStats(red)
+    areas = stats[:, cv2.CC_STAT_AREA]
+    lengths = stats[:, [cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT]].max(axis=1)
+    spots = 1 + np.argsort(-areas[1:])[:MAX_STRIPES]
+    spots = spots[areas[spots] >= MIN_STRIPE_PX * scale]
+    stripes = set()
+    for number, one in enumerate(spots):
+        for other in spots[number + 1:]:
+            step = centres[other] - centres[one]
+            if (areas[other] < .3 * areas[one]
+                    or np.hypot(*step) > 1.6 * max(lengths[one], lengths[other])):
+                continue
+            x, y = np.round(centres[one] + step * np.linspace(0, 1, 21)[:, None]).astype(int).T
+            spot = labels[y, x]
+            _, saturation, brightness = hsv[y, x].T
+            between = (spot != one) & (spot != other)
+            if np.count_nonzero(between) < 4 or between.all() or spot[between].any():
+                continue
+            white = ((saturation[between] <= WHITE_SATURATION)
+                     & (brightness[between] >= WHITE_SHARE * brightness[~between].mean()))
+            if white.mean() >= .6:
+                stripes |= {one, other}
+    mask = np.zeros((height, width), dtype=bool)
+    mask[:len(labels)] = np.isin(labels, list(stripes))
+    return mask
+
+
+def striped_flag_position(bgr):
+    """Tell the same as gate_position() by the stripes alone: a red bag or a hand has none.
+
+    So the place of the lowered flag may be wider here. A raised one may be cut by the edge of
+    the picture into small pieces, therefore they count together.
+    """
+    h, w = bgr.shape[:2]
+    stripes = flag_stripes(bgr)
+    floor = max(14, 180 * w * h / (640 * 480))
+    lowered = np.count_nonzero(stripes[int(.26*h):, int(.20*w):int(.70*w)]) >= floor
+    raised = np.count_nonzero(stripes[:int(.24*h), int(.56*w):int(.87*w)]) >= floor
+    if lowered:
+        return "both" if raised else "closed"
+    return "open" if raised else None
+
+
 # The arm is 38 cm behind the stop line in the simulator and was 21 cm behind it on the real track.
 # Nothing else stands in the lane there.
 ARM_BEHIND_LINE_M = .10, .52
@@ -144,6 +202,7 @@ FLAG_GONE_S = 3.  # the closed arm was seen, now no flag is seen at all
 # The judge lifts the arm 3-4 s after the stop. A robot that has never seen it lowered waits
 # until the arm is up for certain: standing here to the end costs the finish as well.
 NEVER_CLOSED_S, SURELY_OPEN_S = 6., 1.
+STRIPED_S = .3  # the lowered flag has shown its stripes: from now on only they count as the flag
 NOTHING_SEEN_S = 12.
 RECENT_S = 3.  # so long the lowered arm counts after a sensor has seen it last
 DOUBTED_S = 20.  # so long one sensor sees the arm against the other one before the robot goes
@@ -222,6 +281,9 @@ class GateFinish:
         self.closed, self.opened, self.not_closed, self.both = Run(), Run(), Run(), Run()
         # The first ones again, but frames without the arm between them do not begin a new run.
         self.lowered, self.lowered_here = Run(), Run()
+        # Once the flag has shown its stripes, nothing else that is red counts as the flag.
+        self.flag_is_striped = False
+        self.striped_low, self.striped_high = Run(), Run()
         self.arm, self.free = Run(), Run()  # the lidar's scans: the arm is there, it is not
         # The arm in two or more scans in a row, which one without it does not make forgotten.
         self.arm_twice = Run()
@@ -246,17 +308,28 @@ class GateFinish:
             self.stage == "to_finish"
             and self.route[self.index, 4] <= self.arm_x - LAST_STOP_M)
 
-    def observe(self, distance, position, progress, stamp):
+    def learn_the_stripes(self, position, stamp):
+        """Notice that this flag is striped, lowered or, as seen from the line, raised."""
+        self.striped_low.go_on(position in ("closed", "both"), stamp)
+        self.striped_high.go_on(position == "open" and self.stage == "waiting_gate", stamp)
+        self.flag_is_striped |= (self.striped_low.lasts(STRIPED_S, stamp)
+                                 or self.striped_high.lasts(SURELY_OPEN_S, stamp))
+
+    def observe(self, distance, position, progress, stamp, by_stripes=None):
+        """Take a frame: the flag by its colour and by its stripes. Return where it is."""
         self.observe_line(distance, progress)
         if self.stage != "approach" and not self.watches_the_arm():
-            return
+            return position
+        self.learn_the_stripes(by_stripes, stamp)
+        if self.flag_is_striped:
+            position = by_stripes
         lowered = position in ("closed", "both")
         self.lately["camera"].append(lowered)
         if lowered:
             self.lowered.add(stamp)
             self.closed_seen |= self.lowered.lasts(.1, stamp)
         if self.is_from_before_the_stop(stamp):
-            return
+            return position
         if lowered and self.stage == "waiting_gate":
             self.lowered_here.add(stamp)
             self.closed_seen_here |= self.lowered_here.lasts(.1, stamp)
@@ -264,6 +337,7 @@ class GateFinish:
         self.not_closed.go_on(not lowered, stamp)
         self.opened.go_on(position == "open", stamp)
         self.both.go_on(position == "both", stamp)
+        return position
 
     def observe_arm(self, points, stamp):
         """Look for the lowered arm in a scan given in the estimated frame of the section."""

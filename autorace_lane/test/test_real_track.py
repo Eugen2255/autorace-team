@@ -12,7 +12,7 @@ import pytest
 
 from autorace_lane.check_colors import brightness_range, read_settings
 from autorace_lane.detector import detect
-from autorace_lane.gate_finish import gate_position, stop_line_distance
+from autorace_lane.gate_finish import gate_position, stop_line_distance, striped_flag_position
 from autorace_lane.start_brake import SignalWatch, braking_entry_distance, signal_color
 
 
@@ -72,6 +72,23 @@ def test_braking_zone_and_stop_line():
 
 def test_lowered_flag_of_the_barrier():
     assert gate_position(picture("flag")) == "closed"
+
+
+@pytest.mark.parametrize("brightness", [.6, 1., 1.2])
+@pytest.mark.parametrize("name, position", [
+    ("flag", "closed"), ("flag_down", "closed"),
+    ("flag_up", "open"),  # the upper edge of the picture cuts it
+    ("flag_half_up", "open"), ("bag", None), ("red", None), ("lane_start", None)])
+def test_flag_is_known_by_its_stripes(name, position, brightness):
+    assert striped_flag_position(picture(name, brightness)) == position
+
+
+def test_red_bag_behind_the_track_is_not_the_lowered_flag():
+    # In the lap of 25 December the robot stood before the raised arm because of this bag.
+    frame = picture("bag") + picture("flag_up")
+    assert gate_position(frame) == "closed"
+    assert striped_flag_position(frame) == "open"
+    assert striped_flag_position(picture("bag") + picture("flag_down")) == "closed"
 
 
 def test_traffic_light():

@@ -14,7 +14,9 @@ from rcl_interfaces.msg import ParameterDescriptor
 from std_msgs.msg import String
 
 from .camera_model import declare_camera
-from .gate_finish import GateFinish, GateFinishConfig, gate_position, stop_line_distance
+from .gate_finish import (
+    GateFinish, GateFinishConfig, gate_position, stop_line_distance, striped_flag_position,
+)
 from .guard import velocity_message
 from .roadworks import obstacle_in_sweep, to_local
 from .section_sensors import SectionSensors
@@ -61,9 +63,10 @@ class GateFinishNode(Node):
         try:
             bgr = self.bridge.imgmsg_to_cv2(self.sensors.camera, desired_encoding="bgr8")
             distance, position = stop_line_distance(bgr, self.camera), gate_position(bgr)
+            by_stripes = striped_flag_position(bgr)
         except (CvBridgeError, cv2.error, ValueError, TypeError, ZeroDivisionError):
-            distance = position = None
-        self.mission.observe(distance, position, progress, stamp)
+            distance = position = by_stripes = None
+        position = self.mission.observe(distance, position, progress, stamp, by_stripes)
         if position != self.last_gate:
             self.gate_pub.publish(String(data=position or "unknown"))
             self.last_gate = position

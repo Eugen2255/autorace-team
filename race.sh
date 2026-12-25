@@ -10,10 +10,13 @@
 # autorace_ws/robot.conf, an ssh config with the hosts robot and robot-far, or from ROBOT=orangepi@ADDRESS before the command.
 # Ctrl+C stops the robot and switches the motors off. A lost connection does not: the drive goes on in tmux on the robot,
 # which also ends the recording.
-# Before the command: NAME=straight names the folder in ~/track-24, PLACE=no gives no help at the start, RECORD=no records nothing.
+# Before the command: NAME=straight names the folder in ~/track-24, PLACE=no gives no help at the start, RECORD=no records nothing,
+# FROM=gate drives only the last section: the robot is put before the barrier and goes 5 s after Safety, without the traffic light.
 repo=$(cd "$(dirname "$0")" && pwd); E=$repo/evidence; drive=$E/2026-12-24-track-drive/drive
 # With a wrong name the robot would drive past the place where it has to stop, so nothing is started.
 case ${1:-finished} in watch|inside) ;; *) python3 "$drive/stages.py" "${1:-finished}" || exit 1;; esac
+
+case $FROM in ""|gate) ;; *) echo "Начать можно только со старта или с FROM=gate, от шлагбаума."; exit 1;; esac
 
 if [ "$(uname)" = Darwin ]; then
   if [ "$ROBOT" ]; then to=($ROBOT); else
@@ -23,7 +26,7 @@ if [ "$(uname)" = Darwin ]; then
   fi
   what=$*; lost=
   while :; do
-    ssh -t "${to[@]}" "NAME='$NAME' PLACE='$PLACE' RECORD='$RECORD' bash ~/autorace_ws/src/autorace-team/race.sh $what" | python3 -u "$E/2026-12-24-floor-drive/speak.py" -
+    ssh -t "${to[@]}" "NAME='$NAME' PLACE='$PLACE' RECORD='$RECORD' FROM='$FROM' bash ~/autorace_ws/src/autorace-team/race.sh $what" | python3 -u "$E/2026-12-24-floor-drive/speak.py" -
     [ "${PIPESTATUS[0]}" = 255 ] || break
     echo "Связь с роботом потеряна. Если он ехал, он едет дальше сам: останавливайте его кнопкой Safety. Подключаюсь снова."
     [ "$lost" ] || say -v Milena "Связь потеряна. Останавливайте робота кнопкой."; lost=1; what=watch; sleep 2
@@ -34,7 +37,8 @@ fi
 if [ "$1" = inside ]; then  # in the tmux window "drive", which does not need the connection
   trap : INT  # Ctrl+C is for the program that drives; the recording has to be ended after it
   N=$2; shift 2; D=~/track-24/$N
-  if [ "$PLACE" = no ]; then bash $drive/drive.sh $N "$1" --go "${@:2}"; else bash $drive/lap_go.sh $N "$@"; fi
+  if [ "$FROM" ]; then bash $drive/drive.sh $N "$1" --go --now --metres 6 "${@:2}"
+  elif [ "$PLACE" = no ]; then bash $drive/drive.sh $N "$1" --go "${@:2}"; else bash $drive/lap_go.sh $N "$@"; fi
   bash $drive/lap_window.sh stop; cp ~/track-24/lap.log "$D"; python3 $drive/report.py result "$D" > "$D/result.txt" 2>&1
   exit
 fi
@@ -85,7 +89,8 @@ else
       "Поставьте пакеты, перезапустите камеру и повторите:" "  sudo apt install ros-humble-compressed-image-transport ros-humble-rosbag2-storage-mcap" \
       "  tmux kill-window -t robocar:camera" "Ехать без записи: RECORD=no перед командой."
   fi
-  : > ~/track-24/lap.log; bash $drive/lap_window.sh $record
+  : > ~/track-24/lap.log; bash $drive/lap_window.sh $record \
+    ${FROM:+--launch-prefix $drive/from_$FROM.py --launch-prefix-filter autorace_lap}
   for i in $(seq 80); do sleep .5; grep -q "start/waiting_green" ~/track-24/lap.log && ready=1 && break; done
   [ "$ready" ] || { tail -20 ~/track-24/lap.log; fail "Контроллер не запустился." "Что случилось, написано выше."; }
   if [ "$record" ]; then
@@ -100,7 +105,8 @@ else
 
   on=$(cut -d. -f1 /proc/uptime)
   [ $on -gt 180 ] || { echo "SAY Робот недавно включён. Не трогайте его ещё $((180 - on)) секунд."; echo "Enter — не ждать."; read -r -t $((180 - on)); }
-  tmux new-window -d -t robocar -n drive "PLACE=$PLACE bash $repo/race.sh inside $N $*" || fail "Заезд не запустился."
+  [ -z "$FROM" ] || ask "Поставьте робота посередине полосы, носом к шлагбауму. До стоп-линии примерно сорок сантиметров. Стрелу опустите."
+  tmux new-window -d -t robocar -n drive "PLACE=$PLACE FROM=$FROM bash $repo/race.sh inside $N $*" || fail "Заезд не запустился."
 fi
 
 echo "=== 4 из 4. Заезд. Ctrl+C останавливает робота. Журналы: $D"

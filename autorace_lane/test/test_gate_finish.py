@@ -9,6 +9,7 @@ import pytest
 from autorace_lane.camera_model import CameraModel
 from autorace_lane.gate_finish import (
     GateFinish, GateFinishConfig, final_route, gate_position, stop_line_distance,
+    striped_flag_position,
 )
 
 
@@ -19,6 +20,7 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "gate_frames"
 def test_positive_barrier_position_and_transverse_stop_line(position):
     im = cv2.imread(str(FIXTURES / f"{position}.png"))
     assert gate_position(im) == position
+    assert striped_flag_position(im) is None  # the flag of the simulator is all red
     assert stop_line_distance(im) == pytest.approx(.14, abs=.02)
     assert gate_position(np.zeros_like(im)) is None
     assert stop_line_distance(np.zeros_like(im)) is None
@@ -41,6 +43,9 @@ def test_stop_line_distance_follows_the_camera_model():
 AT_LINE = (.49, 0., 0.)
 FLAG = np.array([[1.02, .09], [1.02, .11], [1.02, .13]])
 POST = np.array([[1.02, -.23], [1.02, -.235]])
+# The arm where it crosses the plane of the lidar, 39 and 22 degrees above the road.
+RAISED = np.array([[.84, -.23], [.83, -.21], [.84, -.185]])
+HALF_RAISED = np.array([[.83, -.14], [.83, -.11], [.83, -.08]])
 
 
 class Gate:
@@ -51,11 +56,11 @@ class Gate:
         self.pose = AT_LINE
         assert self.mission.command(self.pose, self.now) == (0., 0., "waiting_gate")
 
-    def see(self, position, points=POST, seconds=1.):
+    def see(self, position, points=POST, seconds=1., by_stripes=None):
         """Return after how many seconds the robot drives on, or None."""
         for step in range(1, round(seconds * 10) + 1):
             self.now += 100_000_000
-            self.mission.observe(None, position, self.pose[0], self.now)
+            self.mission.observe(None, position, self.pose[0], self.now, by_stripes)
             self.mission.observe_arm(points, self.now)
             self.mission.command(self.pose, self.now)
             if self.mission.stage != "waiting_gate":
@@ -512,3 +517,53 @@ def test_camera_that_died_with_the_arm_in_sight_does_not_turn_the_robot_back():
         mission.command(AT_LINE, gate.now)
     assert mission.released_by == "the lidar no longer sees the arm"
     assert mission.command((.52, 0., 0.), gate.now)[0] > 0
+
+
+@pytest.mark.parametrize("red", ["closed", "both"])
+def test_red_thing_without_stripes_does_not_hold_the_robot_at_a_striped_flag(red):
+    gate = Gate()
+    assert gate.see("closed", FLAG, 5., by_stripes="closed") is None
+    assert gate.see(red, RAISED, 5., by_stripes="open") == pytest.approx(.5, abs=.1)
+    # The raised flag may be out of the picture. Then the lidar decides.
+    gate = Gate()
+    gate.see("closed", FLAG, 5., by_stripes="closed")
+    assert gate.see(red, RAISED, 10., by_stripes=None) == pytest.approx(3.1, abs=.2)
+
+
+def test_red_thing_holds_the_robot_until_the_flag_has_shown_its_stripes():
+    gate = Gate()
+    gate.see("closed", FLAG, 5., by_stripes=None)
+    gate.see("closed", FLAG, .2, by_stripes="closed")  # two frames may be false
+    assert gate.see("closed", RAISED, 15., by_stripes=None) is None
+
+
+def test_arm_raised_before_the_robot_came_opens_the_gate_beside_a_red_thing():
+    assert Gate().see("closed", RAISED, 20., by_stripes="open") == pytest.approx(1.5, abs=.2)
+
+
+def test_arm_raised_too_low_holds_the_robot_until_it_goes_higher():
+    # The top of the lidar would pass 1-2 cm below it.
+    gate = Gate()
+    gate.see("closed", FLAG, 5., by_stripes="closed")
+    assert gate.see("both", HALF_RAISED, 12., by_stripes="open") is None
+    assert gate.see("both", RAISED, 5., by_stripes="open") == pytest.approx(.1, abs=.1)
+
+
+@pytest.mark.parametrize("by_stripes, stops", [("closed", True), (None, False)])
+def test_on_the_way_to_the_arm_only_the_striped_flag_turns_the_robot_back(by_stripes, stops):
+    gate = Gate()
+    gate.see("closed", FLAG, 4., by_stripes="closed")
+    gate.see("open", RAISED, by_stripes="open")
+    assert gate.mission.stage == "to_finish"
+    for _ in range(3):  # a hand of the judge is red too
+        gate.now += 100_000_000
+        gate.mission.observe(None, "both", .55, gate.now, by_stripes)
+        gate.mission.command((.55, 0., 0.), gate.now)
+    assert (gate.mission.stage == "backing_up") == stops
+
+
+def test_red_and_white_thing_seen_for_a_moment_is_not_the_flag():
+    gate = Gate()
+    for by_stripes in ("closed", None) * 10:
+        gate.see("closed", POST, .1, by_stripes)
+    assert not gate.mission.flag_is_striped

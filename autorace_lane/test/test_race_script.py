@@ -68,3 +68,11 @@ def test_drive_ends_at_its_stage_or_at_the_next_one_if_that_is_left_out():
     parking.stage = "entering"
     parking.leave_cell()
     assert is_over("parking/parked", "parking/" + parking.stage)
+
+
+def test_only_the_barrier_is_another_place_to_begin(tmp_path):
+    run = subprocess.run(["bash", REPO / "race.sh"], capture_output=True, text=True, timeout=20,
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "FROM": "parking"})
+    assert run.returncode == 1
+    assert "FROM=gate" in run.stdout
+    assert not list(tmp_path.iterdir())

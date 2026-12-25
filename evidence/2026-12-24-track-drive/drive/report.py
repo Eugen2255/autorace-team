@@ -44,14 +44,16 @@ def result(folder):
     folder = Path(folder)
     log = (folder / "say.log").read_text()
     stages = [(float(t), name) for t, name in re.findall(r"^ *([\d.]+) s +[-\d.]+ m +stage: (\S+)", log, re.M)]
-    start = next((t for t, name in stages if name == "start/accelerating"), None)
+    # A trial with FROM=gate begins at the barrier, without the traffic light.
+    start, first = next(((t, name) for t, name in stages if name in ("start/accelerating", "gate/approach")), (None, None))
+    since = "после зелёного" if first == "start/accelerating" else "от начала участка"
     last = next((s for s in stages if s[1] == "finished"), stages[-1] if stages else None)
     if start is None:
         lines = ["SAY Робот не ехал."]
     elif last[1] == "finished":
-        lines = [f"SAY Финиш через {last[0] - start:.0f} секунд после зелёного.", f"Это время до полной остановки за линией. Лимит попытки {LIMIT} с."]
+        lines = [f"SAY Финиш через {last[0] - start:.0f} секунд {since}.", f"Это время до полной остановки за линией. Лимит попытки {LIMIT} с."]
     else:
-        lines = [f"Последний участок {last[1]}, робот вошёл в него через {last[0] - start:.0f} с после зелёного."]
+        lines = [f"Последний участок {last[1]}, робот вошёл в него через {last[0] - start:.0f} с {since}."]
     if "ARMED in Hold" in log and not re.search(r"^end: armed=False", log, re.M):
         lines.insert(0, "SAY! Не знаю, выключены ли моторы. Удержите кнопку, пока она не замигает.")
     if (folder / "bag.txt").exists():
