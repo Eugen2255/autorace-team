@@ -63,11 +63,18 @@ def exclusive_cell(strengths, minimum, noise_floor):
     return None
 
 
+# A cell is 54 cm wide and 70 cm deep, and what occupies it may stand anywhere in it. Its edges are
+# left out: the robot knows its place to about 10 cm.
+CELL_HALF_WIDTH_M = .20
+CELL_HALF_DEPTH_M = .30
+
+
 def lidar_votes(points, config):
-    """Number of lidar points at the marker's place in each cell."""
+    """Number of lidar points in each cell."""
     x, y = points.T
-    at_depth = abs(y - config.marker_y_m) <= .13
-    return [np.count_nonzero(at_depth & (abs(x - center) <= .115)) for center in config.cells]
+    at_depth = abs(y - config.marker_y_m) <= CELL_HALF_DEPTH_M
+    return [np.count_nonzero(at_depth & (abs(x - center) <= CELL_HALF_WIDTH_M))
+            for center in config.cells]
 
 
 def lidar_occupied(points, config):
@@ -124,8 +131,9 @@ def camera_occupied(bgr, pose, config, camera=CameraModel(), colors=("green",)):
 
 
 # The robot waits so long for the camera and the lidar to name the same cell. Then the lidar
-# alone decides, then the camera alone, and at last the cell with fewer points in it: a wrong
-# guess costs this station only, standing here costs all that follow.
+# alone decides, then the camera alone, unless the lidar has more points in the cell that would be
+# the free one, and at last the cell with fewer points in it: a wrong guess costs this station
+# only, standing here costs all that follow.
 LIDAR_ALONE_NS = 2_500_000_000
 CAMERA_ALONE_NS = 4_000_000_000
 GUESS_NS = 6_000_000_000
@@ -182,7 +190,8 @@ class Parking:
         camera, lidar = settled(self.camera_votes), settled(self.lidar_votes)
         if waited >= LIDAR_ALONE_NS and lidar is not None:
             self.choose(1 - lidar, "lidar alone")
-        elif waited >= CAMERA_ALONE_NS and camera is not None:
+        elif (waited >= CAMERA_ALONE_NS and camera is not None
+              and self.points[camera] >= self.points[1 - camera]):
             self.choose(1 - camera, "camera alone")
         elif waited >= GUESS_NS:
             self.choose(int(self.points[0] > self.points[1]), "guess")

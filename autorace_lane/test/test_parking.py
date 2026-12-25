@@ -11,6 +11,7 @@ from autorace_lane.parking import (
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "parking_frames"
+REAL_TRACK = FIXTURES.parent / "real_track"
 CONFIG = ParkingConfig()
 
 
@@ -66,6 +67,15 @@ def test_lidar_requires_exclusive_occupancy():
     assert lidar_occupied(np.empty((0, 2)), CONFIG) is None
 
 
+@pytest.mark.parametrize("ahead", [-.10, 0., .10])
+@pytest.mark.parametrize("left", [-.10, 0., .10])
+def test_box_of_the_real_track_is_found_although_the_place_is_inexact(ahead, left):
+    # A scan of 25 December in the frame of the station. The box stands in the right cell, nearer to
+    # the lane than the marker of the simulator. The blocks of the roadworks are behind the cells.
+    points = np.load(REAL_TRACK / "parking_scan.npy") + [ahead, left]
+    assert lidar_occupied(points, CONFIG) == 1
+
+
 def test_sensor_disagreement_keeps_parking_stationary():
     parking = Parking(CONFIG)
     assert parking.command((0., 0., .65), 1) == (0., 0.)
@@ -81,6 +91,7 @@ def test_sensor_disagreement_keeps_parking_stationary():
     (0, 1, (0, 9), 2.5, 0, "lidar alone"),
     (None, 0, (9, 0), 2.5, 1, "lidar alone"),
     (1, None, (0, 0), 4., 0, "camera alone"),
+    (0, None, (0, 4), 6., 0, "guess"),  # white things behind the left cell, a box in the right one
     (None, None, (4, 1), 6., 1, "guess"),
     (None, None, (0, 0), 6., 0, "guess"),
 ])

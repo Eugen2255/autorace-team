@@ -8,8 +8,12 @@ something goes wrong. The robot starts at the green light. Without --go nothing 
 Lines that begin with SAY are read aloud by speak.py on the Mac.
 """
 import argparse
+import atexit
 import math
 import os
+import queue
+import sys
+import threading
 import time
 
 import numpy as np
@@ -43,6 +47,44 @@ NO_SIGHT = {
     **dict.fromkeys(("odometry_unavailable", "stale_odometry"), "Стою. Нет данных о движении колёс."),
 }
 STANDS = ("start/waiting_green", "gate/waiting_gate", "finished")  # stages in which the robot may stand for long
+
+
+class OwnThread:
+    """What is printed goes to the file from a thread of its own: the memory card of the robot can be busy for seconds."""
+    def __init__(self, stream):
+        self.stream, self.texts = stream, queue.SimpleQueue()
+        self.thread = threading.Thread(target=self.write_out, daemon=True)
+        self.thread.start()
+
+    def write(self, text):
+        self.texts.put(text)
+        return len(text)
+
+    def flush(self):
+        """The thread does it after every text."""
+
+    def write_out(self):
+        while (text := self.texts.get()) is not None:
+            self.stream.write(text)
+            self.stream.flush()
+
+    def finish(self):
+        self.texts.put(None)
+        self.thread.join(20.)
+
+
+class Silence:
+    """Seconds without news, counting only the time in which this program was able to listen.
+
+    When the program itself is held up, the news wait for it, and its own pause must not stop the robot.
+    """
+    def __init__(self, now):
+        self.heard_at, self.asked_at, self.seconds = None, now, 0.
+
+    def after(self, heard_at, now):
+        self.seconds = self.seconds + min(now - self.asked_at, .2) if heard_at == self.heard_at else 0.
+        self.heard_at, self.asked_at = heard_at, now
+        return self.seconds
 
 
 class TrackTest(FloorDrive):
@@ -104,6 +146,7 @@ class TrackTest(FloorDrive):
         """Tell what the controller does, and return when it has reached the stage."""
         began = moved = time.monotonic()
         way, place, first, blind_since, told, on_at = 0., None, self.poses[-1], None, False, began
+        silence = Silence(began)
         while True:
             self.spin(.02)
             news, self.news = self.news, []
@@ -134,7 +177,7 @@ class TrackTest(FloorDrive):
             step = 0. if place is None else math.hypot(pose[1] - place[1], pose[2] - place[2])
             if place is None or step > .02:
                 way, place, moved = way + step, pose, now
-            if now - self.status_at > 2.:  # the robot stands by now: cmd_session and the runtime do not wait for so long
+            if silence.after(self.status_at, now) > 2.:  # the robot stands by now: cmd_session and the runtime do not wait for so long
                 raise Stop("no news from the Pixhawk")
             if not (self.status.armed and self.status.flying):
                 raise Stop(f"armed={self.status.armed} safety_off={self.status.flying} mode={self.status.mode}")
@@ -175,6 +218,8 @@ def main():
     if args.fake == (os.environ.get("ROS_DOMAIN_ID") == ROBOT_DOMAIN):
         raise SystemExit("--fake belongs to a domain of its own, the robot to domain " + ROBOT_DOMAIN)
     init()
+    sys.stdout = OwnThread(sys.stdout)
+    atexit.register(sys.stdout.finish)
     node, ours, clean, off = TrackTest(), False, False, True
     try:
         if not node.wait(lambda: node.gaps and node.poses and "stage" in node.seen, 12.):

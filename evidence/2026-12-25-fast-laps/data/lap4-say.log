@@ -1,0 +1,183 @@
+lidar in base_link: x -0.130 y 0.000 turned by 2.1 deg
+free way: forward 6.76 m, back 1.16 m, around when turning 0.60 m (спереди слева)
+before arming: Vehicle is Armable | mode 4
+ARMED in Hold
+Safety is released
+SAY Готов. Когда отойдёте, включите зелёный.
+   0.1 s  0.00 m  signal: red
+SAY Вижу красный.
+   0.1 s  0.00 m  status: waiting_green
+  10.7 s  0.00 m  signal: green
+  10.9 s  0.00 m  stage: start/accelerating
+SAY Зелёный. Поехал.
+  10.9 s  0.00 m  status: forwarding
+  20.0 s  2.46 m  stage: start/braking
+SAY Вижу зону торможения.
+  21.7 s  2.95 m  stage: start/stopped
+SAY Остановился в зоне.
+  21.7 s  2.95 m  status: stopped
+  21.7 s  2.95 m  correction: -0.06 m ahead, -0.04 m left, -1 deg
+  23.5 s  3.00 m  stage: to_bumps
+SAY Еду в поворот.
+  23.6 s  3.00 m  status: forwarding
+  28.7 s  3.62 m  correction: -0.07 m ahead, +0.01 m left, -1 deg
+  29.8 s  3.78 m  correction: -0.07 m ahead, +0.02 m left, -1 deg
+  30.8 s  3.96 m  correction: -0.07 m ahead, +0.04 m left, -2 deg
+  31.9 s  4.12 m  correction: -0.07 m ahead, +0.05 m left, -3 deg
+  32.9 s  4.27 m  correction: -0.10 m ahead, +0.06 m left, -6 deg
+  33.9 s  4.43 m  correction: -0.08 m ahead, +0.04 m left, -5 deg
+  34.3 s  4.48 m  stage: bumps
+SAY Неровности и зигзаг.
+  34.4 s  4.48 m  correction: -0.07 m ahead, +0.04 m left, -4 deg
+  35.4 s  4.57 m  correction: -0.06 m ahead, +0.03 m left, -3 deg
+  36.4 s  4.74 m  correction: -0.05 m ahead, +0.02 m left, -2 deg
+  37.5 s  4.92 m  correction: -0.04 m ahead, +0.02 m left, -1 deg
+  38.5 s  5.07 m  correction: -0.03 m ahead, +0.02 m left, -1 deg
+  42.6 s  5.69 m  correction: -0.03 m ahead, +0.01 m left, -1 deg
+  46.7 s  6.29 m  correction: -0.04 m ahead, +0.01 m left, -1 deg
+  48.7 s  6.59 m  correction: -0.07 m ahead, +0.03 m left, -1 deg
+  49.8 s  6.74 m  correction: -0.07 m ahead, +0.05 m left, -1 deg
+  50.8 s  6.89 m  correction: -0.06 m ahead, +0.06 m left, -1 deg
+  51.8 s  7.04 m  correction: -0.03 m ahead, +0.07 m left, -1 deg
+  52.8 s  7.19 m  correction: -0.01 m ahead, +0.07 m left, -1 deg
+  53.9 s  7.35 m  correction: +0.01 m ahead, +0.07 m left, -1 deg
+  54.9 s  7.48 m  correction: +0.03 m ahead, +0.06 m left, -0 deg
+  56.0 s  7.66 m  correction: +0.04 m ahead, +0.06 m left, -0 deg
+  57.0 s  7.81 m  correction: +0.05 m ahead, +0.06 m left, -0 deg
+  58.0 s  7.97 m  correction: +0.04 m ahead, +0.06 m left, -0 deg
+  59.0 s  8.10 m  correction: +0.01 m ahead, +0.06 m left, -1 deg
+  60.0 s  8.20 m  correction: -0.01 m ahead, +0.06 m left, -1 deg
+  61.1 s  8.32 m  correction: -0.03 m ahead, +0.05 m left, -1 deg
+  62.1 s  8.47 m  correction: -0.04 m ahead, +0.05 m left, -1 deg
+  62.9 s  8.59 m  stage: to_roadworks
+SAY Подъезжаю к стройке.
+  63.0 s  8.59 m  correction: -0.03 m ahead, +0.05 m left, -1 deg
+  64.1 s  8.64 m  correction: -0.03 m ahead, +0.06 m left, -0 deg
+  65.1 s  8.69 m  correction: -0.04 m ahead, +0.05 m left, -0 deg
+  66.9 s  8.78 m  stage: roadworks
+SAY Стройка.
+  66.9 s  8.78 m  status: waiting_first_block
+  67.0 s  8.78 m  correction: -0.02 m ahead, +0.06 m left, -0 deg
+  69.5 s  8.78 m  first_block: right
+  69.5 s  8.78 m  status: forwarding
+  71.1 s  8.86 m  correction: +0.00 m ahead, +0.06 m left, -0 deg
+  72.1 s  8.97 m  correction: +0.01 m ahead, +0.06 m left, -0 deg
+  74.2 s  9.18 m  correction: +0.01 m ahead, +0.06 m left, -1 deg
+  75.2 s  9.28 m  correction: +0.01 m ahead, +0.05 m left, -1 deg
+  77.2 s  9.48 m  correction: +0.00 m ahead, +0.05 m left, -1 deg
+  78.2 s  9.57 m  correction: -0.00 m ahead, +0.05 m left, -1 deg
+  79.3 s  9.67 m  correction: -0.02 m ahead, +0.04 m left, -1 deg
+  82.4 s 10.00 m  correction: -0.01 m ahead, +0.04 m left, -1 deg
+  83.5 s 10.07 m  correction: -0.00 m ahead, +0.05 m left, -1 deg
+  84.5 s 10.17 m  correction: +0.01 m ahead, +0.05 m left, -0 deg
+  85.6 s 10.27 m  correction: +0.02 m ahead, +0.04 m left, -1 deg
+  86.5 s 10.38 m  correction: +0.02 m ahead, +0.04 m left, -0 deg
+  87.5 s 10.45 m  correction: +0.01 m ahead, +0.04 m left, -0 deg
+  88.6 s 10.59 m  correction: +0.00 m ahead, +0.04 m left, -1 deg
+  89.6 s 10.68 m  correction: -0.01 m ahead, +0.04 m left, -1 deg
+  91.7 s 10.88 m  stage: to_parking
+SAY Еду к парковке.
+  92.8 s 10.99 m  correction: -0.02 m ahead, +0.04 m left, -1 deg
+  93.8 s 11.03 m  correction: -0.01 m ahead, +0.04 m left, -1 deg
+  94.8 s 11.10 m  correction: -0.02 m ahead, +0.04 m left, -1 deg
+  95.9 s 11.20 m  correction: -0.01 m ahead, +0.04 m left, -1 deg
+  96.8 s 11.28 m  correction: +0.00 m ahead, +0.04 m left, -1 deg
+  97.9 s 11.38 m  correction: +0.02 m ahead, +0.03 m left, -1 deg
+  98.9 s 11.50 m  correction: +0.03 m ahead, +0.01 m left, -1 deg
+ 100.0 s 11.66 m  correction: +0.02 m ahead, +0.00 m left, -1 deg
+ 101.0 s 11.82 m  correction: +0.02 m ahead, -0.00 m left, -1 deg
+ 102.0 s 11.97 m  correction: +0.03 m ahead, -0.00 m left, -1 deg
+ 103.0 s 12.13 m  correction: +0.03 m ahead, -0.01 m left, -1 deg
+ 104.0 s 12.28 m  correction: +0.03 m ahead, -0.01 m left, -0 deg
+ 105.1 s 12.40 m  correction: +0.04 m ahead, -0.01 m left, -0 deg
+ 106.1 s 12.48 m  correction: +0.04 m ahead, -0.02 m left, -0 deg
+ 107.1 s 12.61 m  correction: +0.03 m ahead, -0.03 m left, +0 deg
+ 108.2 s 12.73 m  correction: +0.01 m ahead, -0.03 m left, -0 deg
+ 109.2 s 12.87 m  correction: -0.00 m ahead, -0.03 m left, -1 deg
+ 110.1 s 12.97 m  stage: parking/survey_turn
+SAY Парковка. Ищу свободное место.
+ 110.1 s 12.97 m  status: parking
+ 112.9 s 12.99 m  stage: parking/selecting
+ 115.5 s 12.99 m  free_cell: right
+ 115.5 s 12.99 m  stage: parking/align_approach
+ 119.1 s 13.03 m  stage: parking/approach_cell
+ 127.1 s 14.03 m  stage: parking/turn_into_cell
+ 133.4 s 14.16 m  stage: parking/entering
+SAY Заезжаю.
+ 143.4 s 15.08 m  stage: parking/parked
+SAY Стою на парковке.
+ 146.2 s 15.10 m  stage: parking/reversing
+ 154.7 s 15.95 m  stage: parking/align_exit
+ 160.9 s 16.05 m  stage: parking/returning
+ 164.5 s 16.41 m  stage: to_gate
+SAY Еду к шлагбауму.
+ 164.5 s 16.41 m  status: forwarding
+ 169.7 s 17.16 m  correction: -0.03 m ahead, -0.09 m left, -1 deg
+ 170.7 s 17.31 m  correction: -0.05 m ahead, -0.09 m left, -1 deg
+ 171.8 s 17.42 m  correction: -0.05 m ahead, -0.10 m left, -1 deg
+ 172.8 s 17.57 m  correction: -0.02 m ahead, -0.11 m left, -1 deg
+ 173.1 s 17.63 m  status: scan_unavailable
+ 173.3 s 17.66 m  status: forwarding
+ 173.8 s 17.66 m  correction: +0.00 m ahead, -0.11 m left, -1 deg
+ 174.8 s 17.78 m  correction: +0.03 m ahead, -0.11 m left, -1 deg
+ 175.8 s 17.89 m  correction: +0.07 m ahead, -0.09 m left, -1 deg
+ 176.8 s 18.01 m  correction: +0.09 m ahead, -0.07 m left, -1 deg
+ 177.8 s 18.12 m  correction: +0.11 m ahead, -0.04 m left, -1 deg
+ 178.8 s 18.25 m  correction: +0.12 m ahead, -0.01 m left, -1 deg
+ 179.8 s 18.40 m  correction: +0.11 m ahead, +0.02 m left, -1 deg
+ 180.9 s 18.55 m  correction: +0.10 m ahead, +0.05 m left, -0 deg
+ 181.9 s 18.71 m  correction: +0.09 m ahead, +0.07 m left, -1 deg
+ 182.9 s 18.86 m  correction: +0.07 m ahead, +0.08 m left, -1 deg
+ 184.0 s 19.01 m  correction: +0.08 m ahead, +0.08 m left, -2 deg
+ 185.0 s 19.16 m  correction: +0.07 m ahead, +0.07 m left, -1 deg
+ 186.0 s 19.35 m  correction: +0.06 m ahead, +0.08 m left, -0 deg
+ 186.6 s 19.40 m  barrier: unknown
+ 186.6 s 19.40 m  stage: gate/approach
+SAY Ищу стоп-линию.
+ 187.6 s 19.48 m  barrier: closed
+ 187.7 s 19.50 m  barrier: unknown
+ 190.5 s 19.85 m  barrier: closed
+ 191.9 s 19.95 m  stage: gate/waiting_gate
+SAY Стою у шлагбаума. Поднимите стрелу.
+ 191.9 s 19.95 m  status: waiting_gate
+ 194.5 s 19.97 m  barrier: both
+ 195.1 s 19.97 m  barrier: closed
+ 196.0 s 19.97 m  barrier: both
+ 196.1 s 19.97 m  barrier: closed
+ 205.0 s 19.97 m  barrier: both
+ 205.6 s 19.97 m  barrier: closed
+ 211.7 s 19.97 m  barrier: both
+ 212.0 s 19.97 m  barrier: closed
+ 212.1 s 19.97 m  barrier: both
+ 212.3 s 19.97 m  barrier: closed
+ 213.0 s 19.97 m  barrier: both
+ 213.1 s 19.97 m  barrier: closed
+ 215.2 s 19.97 m  barrier: both
+ 215.6 s 19.97 m  barrier: closed
+ 215.7 s 19.97 m  barrier: both
+ 215.8 s 19.97 m  barrier: closed
+ 216.0 s 19.97 m  barrier: both
+ 216.7 s 19.97 m  barrier: open
+ 217.3 s 19.97 m  barrier: unknown
+ 217.4 s 19.97 m  barrier: open
+ 217.5 s 19.97 m  barrier: unknown
+ 217.7 s 19.97 m  barrier: open
+ 218.1 s 19.97 m  stage: gate/to_finish
+SAY Еду к финишу.
+ 218.2 s 19.97 m  status: forwarding
+ 218.2 s 19.97 m  barrier: unknown
+ 218.4 s 19.97 m  barrier: closed
+ 218.5 s 19.97 m  stage: gate/waiting_gate
+SAY Стою у шлагбаума. Поднимите стрелу.
+ 218.5 s 19.97 m  status: waiting_gate
+ 218.8 s 19.97 m  barrier: unknown
+ 222.1 s 19.97 m  stage: gate/to_finish
+SAY Еду к финишу.
+ 222.1 s 19.97 m  status: forwarding
+ 223.2 s 20.02 m  barrier: open
+ 223.3 s 20.02 m  barrier: unknown
+ 246.9 s 23.22 m  stage: finished
+SAY Финиш.
+SAY Проезд закончен. Моторы выключены. Удержите кнопку, чтобы она замигала.
+DONE
+end: armed=False mode=4

@@ -19,7 +19,8 @@ while time.monotonic() < end:
     if m is None: continue
     b = np.frombuffer(m.data, np.uint8).reshape(m.height, m.step)[:, :3 * m.width].reshape(m.height, m.width, 3); b = (b[..., ::-1] if m.encoding == "rgb8" else b).copy()
     r = place.find(b, (X, Y, 0.), (.28, .12, .32)); light = signal_color(b); now = time.monotonic(); move = [o for o in odom if now - o[0] < STILL]
-    if r is None or r[1] < .72: text = "Не вижу клетчатую линию. Поставьте робота на старт, носом вперёд."; info = "share %.2f" % (0 if r is None else r[1])
+    # Once the line is found, a picture that fits a little worse does not start the count again.
+    if r is None or r[1] < (.72 if good is None else .62): text = "Не вижу клетчатую линию. Поставьте робота на старт, носом вперёд."; info = "share %.2f" % (0 if r is None else r[1])
     else:
         (x, y, a), share, _ = r; deg = math.degrees(a); ahead, left = 100 * (X - x), 100 * (Y - y); info = "x %.3f y %.3f %+.1f deg, share %.2f, light %s" % (x, y, deg, share, light)
         if abs(deg) > 6: text = "Поверните робота на %d градусов %s." % (round(abs(deg)), "вправо" if deg > 0 else "влево")
@@ -36,5 +37,5 @@ while time.monotonic() < end:
         shift, turn = 1000 * math.hypot(move[-1][1] - move[0][1], move[-1][2] - move[0][2]), move[-1][3] - move[0][3]
         print("stood: moved %.1f mm, turned %.2f deg in %.0f s" % (shift, turn, STILL), flush=True)
         if shift < 8 and abs(turn) < .4: say("Стоит ровно. Начинаем."); print("end: ready", flush=True); sys.exit(0)
-        good = now
+        say(("Робот сдвинулся." if shift >= 8 else "Курс ещё не успокоился.") + " Не трогайте робота ещё %d секунд." % STILL); good = now
 print("end: not ready", flush=True); sys.exit(1)
