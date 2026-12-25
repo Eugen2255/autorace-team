@@ -81,9 +81,9 @@ def test_lidar_distinguishes_no_hits_from_invalid_readings():
 
 @pytest.mark.parametrize("towards, width, no_return, passes", [
     (0, 100, math.inf, True), (0, 100, math.nan, False),  # Gazebo and RPLIDAR; STL-19P, covered
-    (0, 80, math.nan, False), (0, 47, math.nan, False), (0, 43, math.nan, True),
+    (0, 80, math.nan, False), (0, 57, math.nan, False), (0, 53, math.nan, True),
     (180, 100, math.nan, False),  # the robot has to back out of the parking cell
-    (0, 34, math.nan, True), (-115, 23, math.nan, True),  # far walls, measured on the robot
+    (0, 51, math.nan, True), (-115, 23, math.nan, True),  # far walls, measured on the robot
 ])
 def test_lidar_check_refuses_what_the_controller_refuses(towards, width, no_return, passes):
     msg = scan_with_gap(towards, width, no_return=no_return)

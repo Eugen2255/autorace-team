@@ -43,7 +43,10 @@ def front_scan(front_range, rays=720, half_angle_deg=25):
 
 
 @pytest.mark.parametrize("laser_yaw", [0., math.pi])  # the seam of the ray array: behind, ahead
-@pytest.mark.parametrize("width, expected", [(20, 2.), (43, 2.), (47, None), (100, None)])
+@pytest.mark.parametrize("width, expected", [
+    (20, 2.), (49, 2.), (57, None), (100, None),
+    (53, math.inf),  # wider than the sector: nothing near has answered there
+])
 def test_far_walls_do_not_close_the_way_but_a_covered_lidar_does(width, expected, laser_yaw):
     scan = scan_with_gap(0, width, laser_yaw)
     assert forward_range(scan, laser_yaw, math.radians(25)) == expected

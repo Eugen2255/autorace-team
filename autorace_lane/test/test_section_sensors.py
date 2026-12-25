@@ -283,11 +283,15 @@ def test_far_walls_do_not_stop_the_robot():
     assert sensors.readiness(NOW, NOW) is None
 
 
-@pytest.mark.parametrize("blind_deg, stops", [(34, False), (43, False), (47, True), (100, True)])
-def test_blind_scan_stops_the_robot_at_once(blind_deg, stops):
+@pytest.mark.parametrize("blind_deg, towards_deg, stops", [
+    (34, 0, False), (51, 0, False),  # far walls, measured on the robot
+    (53, 0, False), (57, 0, True), (100, 0, True),
+    (180, 90, True), (180, -90, True),  # the lidar is covered on one side
+])
+def test_blind_scan_stops_the_robot_at_once(blind_deg, towards_deg, stops):
     sensors = sensors_with_a_good_scan()
     sensors.on_odom(odometry(NOW - 110 * MS, 0., 0., 0.))
-    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=blind_deg))
+    sensors.on_scan(laser_scan(NOW - 100 * MS, blind_deg=blind_deg, towards_deg=towards_deg))
     assert sensors.readiness(NOW, NOW) == ("scan_unavailable" if stops else None)
 
 
